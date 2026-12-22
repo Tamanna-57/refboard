@@ -2,12 +2,12 @@
 
 ## Status (v0.6.0)
 
-The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed, including R1 (MIT license, © Tamanna Arora). Fixing also turned up **B24**, which is fixed too. v0.6.0 adds sharing projects with a team, as a ZIP or through a Git repo (see the README).
+The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed, including R1 (MIT license, © Tamanna Arora). Fixing also turned up **B24** and **B25**, which are fixed too. v0.6.0 adds sharing projects with a team, as a ZIP or through a Git repo (see the README).
 
 How the fixes were checked:
 
 - **Unit tests:** `npm test`, 30 tests.
-- **Browser smoke test:** `npm run test:e2e`, 14 checks, run in CI.
+- **Browser smoke test:** `npm run test:e2e`, 16 checks, run in CI.
 - **Manual live runs in Chromium:** 30 checks in Downloads mode (with real files on disk), 7 in chosen-folder mode (using the origin-private file system as the folder), a database upgrade from v0.4.0 data, and the recorder with a stream that ends early.
 - **axe-core:** 0 violations on the board, detail dialog, export dialog and popup (31 before).
 
@@ -39,6 +39,7 @@ Not verified: a real tab recording from start to finish (Chrome only allows tab 
 | B22 | Recording area clamped wrongly | Fixed |
 | B23 | No minimum Chrome version; Tailwind v3 only | Fixed: `minimum_chrome_version` 116; `tailwind.theme.css` for v4 |
 | **B24** | **New:** in Downloads mode, Build saved `SKILL.md` as `SKILL.txt` (Chrome renames files whose type doesn't match the extension) | Fixed: each file gets a matching type (verified live) |
+| **B25** | **New (v0.6.0):** picking an element under the cursor saved colors and shadows from halfway through its hover transition | Fixed: the picker's overlay stays up until the element is measured (checked in the smoke test) |
 | A1–A11 | Keyboard access, contrast, focus return, live regions, labels, color-only meaning, tabs, focus outlines, target size, reduced motion, popup landmarks | Fixed (axe: 0 violations) |
 | D1–D9 | Board/Project naming, popup height, Export naming, tokens, shared in-page theme, icons, duplicate CSS, scrollbar in screenshots, copy and native dialogs | Fixed |
 | R1 | No LICENSE | Fixed: MIT, © 2026 Tamanna Arora |
