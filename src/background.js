@@ -7,13 +7,14 @@ const BOARD_URL = chrome.runtime.getURL('src/board/board.html');
 const OFFSCREEN_URL = 'src/offscreen/offscreen.html';
 const MAX_RECORDING_MS = 60000;
 
-// Chrome allows about two screenshots per second; wait and retry instead of failing.
+// Chrome allows about two screenshots per second, and a tab that was only just
+// shown may not be painted yet ("image readback failed"): wait and retry instead of failing.
 async function captureTab(windowId) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
     } catch (err) {
-      if (attempt >= 3 || !/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(String(err?.message || err))) throw err;
+      if (attempt >= 3 || !/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|image readback failed/i.test(String(err?.message || err))) throw err;
       await new Promise((r) => setTimeout(r, 550));
     }
   }

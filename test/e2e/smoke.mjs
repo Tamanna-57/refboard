@@ -71,6 +71,7 @@ try {
   watch(board, 'board');
   await board.goto(`chrome-extension://${extId}/src/board/board.html`);
   await page.bringToFront();
+  await page.waitForTimeout(1000); // let the tab paint before the first screenshot
   const send = (msg) => board.evaluate((m) => chrome.runtime.sendMessage(m), msg);
   const saved = [];
   for (let i = 0; i < 3; i++) saved.push(await send({ type: 'savePage', tabId, windowId, fields: { board: i === 0 ? '__new' : 'inbox' } }));
@@ -78,8 +79,8 @@ try {
   check(saved[0].boardName === 'Inbox', 'an unknown project falls back to the active one', saved[0].boardName);
   const names = await board.evaluate(async (ids) => {
     const db = await import('../lib/db.js');
-    return Promise.all(ids.map(async (id) => (await db.getPin(id)).files?.screenshot));
-  }, saved.map((r) => r.id));
+    return Promise.all(ids.map(async (id) => (id ? (await db.getPin(id))?.files?.screenshot : null)));
+  }, saved.map((r) => r.id || null));
   check(new Set(names).size === 3, 'each screenshot gets its own file name', names.join(' | '));
 
   // The board, with the keyboard only.
