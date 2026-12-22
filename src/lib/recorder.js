@@ -112,13 +112,19 @@ export async function contactSheet(frames) {
   return c.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
 }
 
-export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit } = {}) {
+// onLimit: the maximum length was reached. onEnded: the stream ended by itself
+// (the tab was closed, or Chrome stopped the capture).
+export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit, onEnded } = {}) {
   const [track] = stream.getVideoTracks();
   // H.264 (usually hardware-encoded) first, then VP8, which is much lighter than VP9.
   const mime = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
   const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000 });
   const chunks = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  // Listen from the start: when the stream ends, the recorder stops on its own,
+  // and a listener added later would wait forever.
+  const recorderStopped = new Promise((resolve) => recorder.addEventListener('stop', resolve, { once: true }));
+  track.addEventListener('ended', () => onEnded?.(), { once: true });
   recorder.start(1000);
   const started = performance.now();
 
@@ -177,9 +183,8 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit 
       await busy;
       stopped = true;
       const duration = Math.round(performance.now() - started);
-      const done = new Promise((r) => (recorder.onstop = r));
       if (recorder.state !== 'inactive') recorder.stop();
-      await done;
+      await recorderStopped;
       grabber.close();
       stream.getTracks().forEach((t) => t.stop());
       const keys = pickKeyFrames(candidates);
@@ -197,6 +202,15 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit 
         frames: frames.map(({ t, image }) => ({ t, image })),
         contactSheet: sheet ? await blobToDataUrl(sheet) : null,
       };
+    },
+    // Throws the recording away (used when starting it failed half way).
+    cancel() {
+      clearTimeout(limit);
+      clearInterval(timer);
+      stopped = true;
+      if (recorder.state !== 'inactive') recorder.stop();
+      grabber.close();
+      stream.getTracks().forEach((t) => t.stop());
     },
   };
 }

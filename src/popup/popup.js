@@ -4,6 +4,7 @@ import { getStorageMode } from '../lib/db.js';
 
 const $ = (sel) => document.querySelector(sel);
 const send = (msg) => chrome.runtime.sendMessage(msg);
+const FOLDER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 $('#version').textContent = `v${chrome.runtime.getManifest().version}`;
@@ -18,14 +19,17 @@ function status(text, isError = false) {
 /* ---------- active project + folder ---------- */
 
 let boards = [];
+let activeId = null;
 async function renderProjects() {
   const res = await send({ type: 'getBoards' });
   boards = res.boards;
+  activeId = res.lastBoardId;
   const select = $('#project');
   select.innerHTML = '';
-  for (const b of boards) select.add(new Option(b.name, b.id, false, b.id === res.lastBoardId));
+  for (const b of boards) select.add(new Option(b.name, b.id, false, b.id === activeId));
   select.add(new Option('+ New project…', '__new'));
-  const board = boards.find((b) => b.id === res.lastBoardId);
+  $('#new-project').hidden = true;
+  const board = boards.find((b) => b.id === activeId);
   const el = $('#folder');
   const mode = await getStorageMode();
   const folder = await folderStatus();
@@ -33,8 +37,8 @@ async function renderProjects() {
   el.classList.toggle('warn', !ok);
   const path = mode === 'folder' ? `${folder.name}/${board?.folder || ''}` : `Downloads/Refboard/${board?.folder || ''}`;
   if (ok) {
-    el.innerHTML = '';
-    el.append(`📁 ${path} `);
+    el.innerHTML = FOLDER_ICON;
+    el.append(`${path} `);
     const a = Object.assign(document.createElement('a'), { href: '#', textContent: 'Show' });
     a.onclick = async (e) => {
       e.preventDefault();
@@ -47,21 +51,29 @@ async function renderProjects() {
 
 $('#project').onchange = async () => {
   const select = $('#project');
+  const input = $('#new-project');
   if (select.value === '__new') {
-    $('#new-project').hidden = false;
-    $('#new-project').focus();
+    input.hidden = false;
+    input.focus();
     return;
   }
+  input.hidden = true;
   await send({ type: 'setActiveProject', id: select.value });
   await renderProjects();
 };
 
-$('#new-project').onkeydown = async (e) => {
-  if (e.key !== 'Enter' || !e.target.value.trim()) return;
-  await send({ type: 'setActiveProject', id: `__new:${e.target.value.trim()}` });
-  e.target.value = '';
-  e.target.hidden = true;
+async function createProject(name) {
+  await send({ type: 'setActiveProject', id: `__new:${name}` });
   await renderProjects();
+}
+
+$('#new-project').onkeydown = async (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    return renderProjects(); // back to the active project
+  }
+  if (e.key !== 'Enter' || !e.target.value.trim()) return;
+  await createProject(e.target.value.trim());
 };
 
 document.addEventListener('click', async (e) => {
@@ -122,6 +134,12 @@ for (const c of CATEGORIES) {
 $('#page-form').onsubmit = async (e) => {
   e.preventDefault();
   const btn = $('#save-page');
+  // "+ New project…" picked: create it from the typed name, or keep the active project.
+  let board = $('#project').value;
+  if (board === '__new') {
+    const name = $('#new-project').value.trim();
+    board = name ? `__new:${name}` : activeId;
+  }
   btn.disabled = true;
   btn.textContent = 'Saving…';
   const res = await send({
@@ -130,17 +148,18 @@ $('#page-form').onsubmit = async (e) => {
     windowId: tab.windowId,
     fields: {
       note: $('#note').value.trim(),
-      categories: [...document.querySelectorAll('.chip[aria-pressed="true"]')].map((b) => b.textContent),
+      categories: [...document.querySelectorAll('#categories .chip[aria-pressed="true"]')].map((b) => b.textContent),
       tags: $('#tags').value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean),
-      board: $('#project').value,
+      board,
     },
   });
   btn.disabled = false;
   btn.textContent = 'Save whole page';
   if (res?.ok) {
-    status(`Saved to ${boards.find((b) => b.id === $('#project').value)?.name || 'project'} ✓`);
+    status(`Saved to ${res.boardName || 'your project'}`);
     $('#page-form').reset();
-    document.querySelectorAll('.chip').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    document.querySelectorAll('#categories .chip').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    await renderProjects();
   } else {
     status(res?.error || 'Could not save this page.', true);
   }

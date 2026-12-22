@@ -131,17 +131,18 @@
   function indicator(rect, onStop, shortcut) {
     const host = document.createElement('refboard-rec');
     host.style.cssText = 'all: initial; position: fixed; z-index: 2147483647;';
-    const root = host.attachShadow({ mode: 'open' });
+    const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `
       <style>
-        .pill { display: flex; align-items: center; gap: 8px; background: #0a0a0a; color: #fff; border-radius: 999px; padding: 6px 6px 6px 12px;
-                font: 600 12px Inter, system-ui, sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
-        .dot { width: 9px; height: 9px; border-radius: 50%; background: #ff3b30; animation: blink 1s infinite; }
+        ${window.__refboardUi?.css || ''}
+        .pill { display: flex; align-items: center; gap: 8px; background: var(--rb-ink, #0a0a0a); color: #fff; border-radius: var(--rb-r-pill, 999px); padding: 6px 6px 6px 12px;
+                font-size: var(--rb-fs-sm, 12px); font-weight: 600; box-shadow: var(--rb-shadow); }
+        .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rb-rec, #ff3b30); animation: blink 1s infinite; }
         @keyframes blink { 50% { opacity: .3 } }
-        button { border: 0; background: #2a2a2a; color: #fff; border-radius: 999px; padding: 4px 10px; font: inherit; cursor: pointer; }
-        small { color: #a3a3a3; font-weight: 500; }
+        .btn.dark { border-radius: var(--rb-r-pill, 999px); padding: 4px 10px; }
+        small { color: var(--rb-on-ink-2, #a3a3a3); font-weight: 500; }
       </style>
-      <div class="pill"><span class="dot"></span><span class="time">0:00</span><small>${shortcut ? `${shortcut} to stop` : ''}</small><button>Stop</button></div>`;
+      <div class="pill" role="status"><span class="dot" aria-hidden="true"></span><span class="time" aria-label="Recording time">0:00</span><small>${shortcut ? `${shortcut} to stop` : ''}</small><button class="btn dark">Stop</button></div>`;
     root.querySelector('button').onclick = onStop;
     document.documentElement.appendChild(host);
     // Pick the corner furthest from the recorded area; hide it if the area fills the screen.

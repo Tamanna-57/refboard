@@ -1,133 +1,214 @@
 # Refboard
 
-A Pinterest-style board for **website design references**, as a Chrome extension, that saves everything into **real project folders** you can hand straight to Claude Code.
+**Turn the websites you admire into a design brief your AI coding agent can follow.**
 
-While browsing, press a shortcut to save a screenshot, pick a section, or **screen-record an animation**. Refboard measures the site's design system (colors, type, spacing, components with hover/focus states, motion) and, when you click **Build**, writes a professional `DESIGN.md` and `SKILL.md` into the project folder.
+Refboard is a Chrome extension for collecting design references while you browse. Press a shortcut to save a screenshot, pick a section, or screen-record an animation. Refboard keeps the picture, your note on what you want from it, and the exact design values it measured on the live page. **Build** then writes a project folder with `DESIGN.md`, design tokens and a Claude Code skill (`SKILL.md`), so Claude can build your UI from real values instead of guessing from a screenshot.
 
-## Install (developer mode)
+![The Refboard board: a project with saved screenshots and sections, each with its note, colors and focus tags](docs/screenshots/board.png)
 
-1. Clone or download this repo.
+## Why not just paste a screenshot into Claude?
+
+A screenshot shows a "blue-ish pill button". Refboard records `#22864a`, a radius of `999px`, `padding: 13px 22px`, its hover state and its 200ms transition. On top of that it saves:
+
+- **Exact values, not guesses.** Colors with roles, type scale, spacing grid, radii, shadows, breakpoints, and components with their `:hover`/`:focus` states, read from the page's own CSS.
+- **Your intent.** A note on each reference ("the way the nav shrinks on scroll") tells Claude what to take and what to ignore.
+- **Motion Claude can't watch.** For recordings, key frames, a contact sheet and measured motion: durations, easing and stagger, worked out from the browser's own animation data.
+- **Pages an agent can't reach.** You capture from your own browser, so logged-in app screens and effects that need scrolling or hovering work too.
+- **A library, not one-offs.** References build up over weeks, organized by project, and everything is a plain file on your computer.
+
+## Install
+
+1. Download this repo (**Code → Download ZIP**, then unzip) or clone it. A packed ZIP is also on the [Releases](../../releases) page when one is published.
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and pick the `refboard` folder.
+3. Click **Load unpacked** and choose the `refboard` folder (the one with `manifest.json`).
 4. Pin the Refboard icon to the toolbar.
 
-No build step and no dependencies. It's plain JavaScript. Chrome 116 or newer.
+Requires Chrome 116 or newer. There's no build step and nothing to install: it's plain JavaScript. It should also work in other Chromium browsers (Edge, Brave, Arc), but it's only tested in Chrome.
 
-## Set up once
-
-1. Open the board (toolbar icon → **Open board**) and click **Choose folder**. Pick (or create) a folder, e.g. `Documents/Refboard`.
-2. Click **+ New project**. It becomes a subfolder and the **active project**: every shortcut saves into it. Switch the active project any time from the popup.
-
-After a browser restart Chrome may ask you to **Reconnect folder** (one click on the board). Captures you make before that are kept in Chrome and written to the folder as soon as you reconnect.
+**Updating:** replace the folder (or `git pull`), then click **Reload** on Refboard's card in `chrome://extensions`. Your saved references are kept.
 
 ## Capture while browsing
 
 | Shortcut | What it does |
 |---|---|
-| <kbd>Ctrl+Shift+S</kbd> (<kbd>⌘+Shift+S</kbd>) | **Screenshot:** saves the visible screen instantly into the active project, plus the site's measured design system. A small toast lets you **Add note** or **Undo**. |
-| <kbd>Ctrl+Shift+E</kbd> (<kbd>⌘+Shift+E</kbd>) | **Record an area:** draw a box (or click an element) and recording starts. Press the shortcut again, or **Stop**, to finish (max 60s). Saves a smooth video of the visible tab (Chrome's own encoder, at the tab's real resolution, up to 60 fps), up to 16 key frames of your area, a contact sheet and the measured motion. |
-| <kbd>Ctrl+Shift+Y</kbd> (<kbd>⌘+Shift+Y</kbd>) | **Pick a section:** click an element or drag a box, then add a note, focus tags and project. <kbd>↑</kbd>/<kbd>↓</kbd> resize the selection, <kbd>Enter</kbd> picks, <kbd>Esc</kbd> cancels. |
-| Toolbar popup | Switch the active project, run any of the above, or save the whole page with a note. |
-| Right-click menu | The same three actions, even without shortcuts. |
+| <kbd>Ctrl+Shift+S</kbd> (<kbd>⌘+Shift+S</kbd>) | **Screenshot:** saves the visible page into the active project, with the site's measured design system. A small message on the page lets you **Add note** or **Undo**. |
+| <kbd>Ctrl+Shift+Y</kbd> (<kbd>⌘+Shift+Y</kbd>) | **Pick a section:** click an element or drag a box, then add a note, focus tags and the project. <kbd>↑</kbd>/<kbd>↓</kbd> grow or shrink the selection, <kbd>Enter</kbd> picks, <kbd>Esc</kbd> cancels. |
+| <kbd>Ctrl+Shift+E</kbd> (<kbd>⌘+Shift+E</kbd>) | **Record an area:** draw a box (or click an element) and recording starts. Press the shortcut again, or **Stop**, to finish (60 seconds at most). Closing the tab also stops and saves the recording. |
+| Toolbar icon | Switch the active project, run any of the above, or save the whole page with a note. |
+| Right-click menu | The same actions, even without shortcuts. |
 
-**Shortcuts not working?** Chrome assigns default shortcuts when the extension is installed and skips any that another extension already uses. Check or change them at `chrome://extensions/shortcuts` (or **Change shortcuts** in the popup).
+**Shortcuts not working?** Chrome skips a suggested shortcut if another extension already uses it. Check or change them at `chrome://extensions/shortcuts`, or use **Change shortcuts** in the popup.
 
-## The project folder
+<p>
+  <img src="docs/screenshots/picker.png" alt="Picking a section on a web page: the Save to Refboard panel with a screenshot of the section, a note, focus tags and the project" width="66%">
+  <img src="docs/screenshots/popup.png" alt="The Refboard popup: active project, Screenshot, Record an area and Pick a section, each with its shortcut" width="30%">
+</p>
+
+## Where everything is saved
+
+There's nothing to set up: captures go to **Downloads/Refboard/&lt;Project&gt;/** as you take them. To save somewhere else, open the board and click **Use a different folder…** (existing captures are written there too). After a browser restart Chrome may ask you to **Reconnect folder** once; captures made in the meantime are kept and written as soon as you do.
+
+Create projects with **+ New project** on the board (or in the popup). The **active project** is where shortcuts save. Each project is a folder:
 
 ```
-Refboard/                       ← the folder you chose
-  Tape Shop/                    ← one subfolder per project
+Refboard/
+  Fieldnote study/              ← one folder per project
     SKILL.md                    ← Claude Code skill: what's here and how to use it
-    DESIGN.md                   ← the design system (written by Build)
-    PROMPT.md                   ← kickoff brief with your notes
-    references.md               ← every capture, its note and files
-    tokens.css · tokens.json · tailwind.theme.js
+    DESIGN.md                   ← the design system (written by Build files)
+    PROMPT.md                   ← a kickoff brief with your notes
+    references.md               ← every capture, its note and its files
+    tokens.css                  ← CSS variables for every token
+    tokens.json                 ← the same tokens in W3C Design Tokens (DTCG) format
+    tailwind.theme.css          ← Tailwind v4 @theme block (tailwind.theme.js for v3)
     screenshots/                ← written the moment you capture
     recordings/                 ← .mp4 or .webm
     frames/<recording>/         ← key frames + contact-sheet.jpg (numbered, with timestamps)
-    sites/<site>.DESIGN.md      ← full measured system of each source site
-    refboard.json               ← lets the board be restored from the folder
+    sites/<site>.DESIGN.md      ← the full measured system of each source site
+    attached/                   ← DESIGN.md files you attached from other tools
+    refboard.json               ← every reference in the project: used to share it or restore it
 ```
 
-By default files go to `Downloads/Refboard/<Project>/` with no setup (**Show in folder** on the board or popup opens it). You can pick your own folder instead on the board. Screenshots, recordings and frames are written as you capture. The Markdown files and tokens are written when you click **Build files** on the project's board.
+Screenshots, recordings and frames are written as you capture. The Markdown and token files are written when you click **Build files** on the project. In a folder you chose, `refboard.json` is also kept up to date after every capture.
 
-**Using it with Claude Code:** point Claude at the folder ("Read Tape Shop/SKILL.md and follow it"), or copy the project folder into your repo's `.claude/skills/` so Claude loads it automatically whenever it works on UI.
+## Using it with Claude Code
 
-### Why recordings come with frames and motion data
+Point Claude at the project folder: *"Read Fieldnote study/SKILL.md and follow it."* Or copy the folder into your repo's `.claude/skills/` and Claude loads it automatically whenever it works on UI.
 
-Claude can't watch video files. So for every recording Refboard also saves:
-- **Key frames** (where something visibly changed) and a **contact sheet** that shows them all in one image, numbered with timestamps.
-- **Measured motion:** the browser's own animation data (CSS animations and transitions with their keyframes, duration and easing), plus how elements in the area moved and faded over time (this catches JavaScript-driven effects too), and what you did (scroll, hover, click).
+To share references without the folder, select some (or none, for all) and click **Export**. You get the same files as **Build files**, plus screenshots and key frames (and optionally videos), in one ZIP.
 
-Refboard turns that into effects such as *"3 cards move up 40px and fade in when they scroll into view, 600ms cubic-bezier(0.2, 0.8, 0.2, 1), staggered ~120ms"*, each with a CSS starting point, in `DESIGN.md` §7.
+![Export for Claude Code: a preview of DESIGN.md with options for site systems, HTML, attached files and videos](docs/screenshots/export.png)
+
+## Share with your team
+
+Like sharing a Pinterest board, but nothing is uploaded anywhere: a project travels as files.
+
+**As a ZIP.** Open the project, click **Export → Download ZIP** and send the file. Your teammate clicks **Import project ZIP…** on their board and gets the project with your screenshots, notes and tags. When you add more, export again; importing it again adds what's new and your edits to notes.
+
+**Through Git.** Keep the project in your repo, so it's versioned and Claude Code reads it from the same place:
+
+1. On the board, click **Use a different folder…** and pick a folder in your repo, for example `my-app/design`. Every project is saved to `my-app/design/<Project>/`, with `refboard.json` kept up to date. Click **Build files** to refresh `DESIGN.md` and the tokens.
+2. Commit and push `design/`.
+3. Your teammate pulls, then clicks **Open project folder…** and picks `design` (or one project folder inside it). They get every reference. After the next `git pull`, opening it again adds new references and your note edits.
+
+If your teammate's Refboard also saves into the repo's `design` folder, opening it doesn't copy anything: the board simply reads what's already there, and their captures land in the repo too. Imports never delete anything and never change references the teammate made themselves.
+
+Recordings make large files (about 90 MB per minute). If that's too much for your repo, add `design/*/recordings/` to `.gitignore`: the contact sheets and key frames are what Claude reads.
+
+## What Refboard measures
+
+Every saved reference stores two layers: **this section** (what you picked) and **the whole site's design system**. Open a reference and its **Design system** tab shows the site's system; its **DESIGN.md** tab has it ready to copy.
+
+- **Colors with roles:** Primary, Accent, Background, Surface, Text Primary / Secondary / Light, Border. Near-duplicates are merged and each color gets a token name. Modern color formats (`oklch()`, `lab()`, `color()`) are converted to hex.
+- **Typography:** each font family, what it's used for (display / body / UI) and its share of the text; a named size scale (`text-xs` … `text-5xl`); weights and line heights; real h1–h4, paragraph, link and button styles.
+- **Spacing:** the values in use, and the base unit (4px or 8px grid) when the site follows one.
+- **Radius, elevation and motion:** radii, shadow levels, durations, easing, keyframe animations.
+- **Layout:** container widths, grid columns and breakpoints from the site's media queries (including the `width >= 48rem` form).
+- **Components:** button variants, inputs, cards, badges and links, with exact styles, live previews, and their `:hover` / `:focus` / `:active` states and transitions.
+- **CSS variables** the site defines, including those inside `@layer`.
+- **Guidance for AI agents:** contrast-checked color pairings and rules such as "keep spacing on a 4px grid" or "buttons are pill-shaped".
+
+![A reference's Design system tab: colors with token names and roles, then typography](docs/screenshots/design-system.png)
+
+### Focus tags decide which reference wins
+
+When references disagree, focus tags pick the winner: typography tokens come from references tagged **Typography**, colors from **Color**, radius and shadows from **Component**, spacing from **Layout**, motion from **Animation**. If no reference has the tag, Refboard merges them all. So you can take colors from site A and type from site B.
+
+### Recordings come with frames and motion data
+
+Claude can't watch video files. So for every recording Refboard also saves **key frames** (where something visibly changed), a **contact sheet** that shows them in one image, numbered with timestamps, and **measured motion**: the browser's own animation data (CSS animations and transitions with their keyframes, duration and easing), how elements in the area moved and faded over time (this catches JavaScript-driven effects too), and what you did (scroll, hover, click). That becomes effects such as *"3 cards move up 40px and fade in when they scroll into view, 600ms cubic-bezier(0.2, 0.8, 0.2, 1), staggered ~120ms"*, each with a CSS starting point, in `DESIGN.md` §7.
 
 ## On the board
 
 | Action | How |
 |---|---|
-| Organize | Projects, focus tags (Layout, Typography, Color, Component, Animation…), free tags and search |
-| Edit a reference | Click a card: edit the note and tags, move it to another project (its files move too), see the section styles, the site's design system and its DESIGN.md. Recordings have **Motion** and **Frames** tabs. |
-| Fix a mistake | **Undo** in the toast after saving; on the board, hover a card → trash, or open it → trash in the header (or <kbd>Delete</kbd>), or **Select** several → **Delete**. Deleting also removes the files; **Undo** brings them back. |
+| Organize | Projects, focus tags (Layout, Typography, Color, Component, Animation…), free tags and search. |
+| Edit a reference | Click a card (or Tab to it and press Enter): edit the note and tags, move it to another project (its files move too), see the section styles, the site's design system and its DESIGN.md. Recordings have **Motion** and **Frames** tabs. |
+| Fix a mistake | **Undo** right after saving; on the board, the trash button on a card, the trash in an open reference, or **Select** several → **Delete**. Deleting also removes the files, and **Undo** brings them back. |
 | Build | Open a project → **Build files**. |
-| Export ZIP | Select references (or none for all) → **Export ZIP**, for sharing without the folder. |
-| Restore | Chrome data cleared? **Restore from folder** rebuilds the board from each project's `refboard.json` and media. |
+| Export | Select references (or none, for all) → **Export** → **Download ZIP**. |
+| Share | **Export** a project as a ZIP; **Import project ZIP…** or **Open project folder…** to add a teammate's (see [Share with your team](#share-with-your-team)). |
+| Back up | **Export backup** saves everything except videos to one JSON file. **Import backup** adds what's missing and leaves existing references as they are. |
+| Restore | Chrome data cleared? **Open project folder…** and pick your Refboard folder: the board is rebuilt from each project's `refboard.json` and media. |
 
-### What Refboard measures on every site
+## Privacy and permissions
 
-Each saved reference stores two layers: **this section** (what you picked) and **the whole site's design system**. The reference's **Design system** tab shows the site system, and its **DESIGN.md** tab has it ready to copy:
+Everything stays on your computer. Refboard has no server, no account and no analytics, and sends nothing anywhere. The only network requests it makes are the board loading each saved site's favicon.
 
-- **Colors with roles:** Primary, Accent, Background, Surface, Text Primary / Secondary / Light, Border. Near-duplicates are merged, and each color gets a token name.
-- **Typography:** every font family with what it's used for (display / body / UI) and its share of the text; a named size scale (`text-xs` … `text-5xl`); weight and line-height scales; real h1–h4, p, link and button styles.
-- **Spacing:** values in use, plus the base unit (4px or 8px grid) when the site follows one.
-- **Radius, elevation and motion:** radius values, shadow levels, durations, easing, keyframe animations.
-- **Layout:** container widths, grid columns and breakpoints (read from the site's media queries).
-- **Components:** button variants, inputs, cards, badges and links, with exact styles, live previews, and their **:hover / :focus / :active** states and transitions read from the site's CSS.
-- **Motion:** `@keyframes` the site uses and animations that are running (loops, marquees).
-- **CSS variables** defined by the site.
-- **Usage guidance for AI agents:** contrast-checked color pairings and rules such as "keep spacing on a 4px grid" or "buttons are pill-shaped, uppercase".
+| Permission | Why |
+|---|---|
+| `activeTab`, `scripting` | Read the design of the tab you're on, only after you press a shortcut, click the icon or use the right-click menu. Refboard can't see your other tabs. |
+| `tabCapture`, `offscreen` | Record the visible tab when you ask it to (video only, no sound). |
+| `downloads`, `downloads.ui` | Write captures into Downloads/Refboard, and hide Chrome's download bubble while it does. |
+| `storage`, `unlimitedStorage` | Keep your references and settings in Chrome, including videos, which can be large. |
+| `contextMenus` | The right-click menu. |
 
-### Focus tags decide which reference wins
-
-When references disagree, the focus tags pick the winner. Typography tokens come only from references you tagged **Typography**, colors from those tagged **Color**, radius and shadows from **Component**, spacing from **Layout**, and motion from **Animation**. If no reference has the tag, Refboard merges all of them. So you can take colors from site A and type from site B.
-
-### Bringing your own DESIGN.md (optional)
-
-Refboard generates a DESIGN.md for every site itself. If you also have one from another tool (for example DESIGN.md Inspector), open the reference → Details → **Attach .md file**, and it will be included in prompts too.
-
-## Project layout
-
-```
-manifest.json            Manifest V3
-src/background.js        service worker: shortcuts, active project, screenshots, recording flow, toasts
-src/offscreen/           hidden page: records the tab and writes files to the folder
-src/content/analyze.js   injected: measures the page's design system
-src/content/picker.js    injected: hover/click/drag picker (save mode and record mode)
-src/content/motion.js    injected while recording: animation data, element motion, scroll/hover/click
-src/popup/               toolbar popup
-src/board/               the board page
-src/lib/db.js            IndexedDB storage (projects, references, settings)
-src/lib/fsstore.js       writes into the chosen folder (File System Access API)
-src/lib/paths.js         file names inside a project folder
-src/lib/recorder.js      crops the tab video, picks key frames, builds the contact sheet
-src/lib/motion.js        turns motion data into effects + CSS (pure functions)
-src/lib/project-docs.js  DESIGN.md, SKILL.md, PROMPT.md, references.md, tokens (pure functions)
-src/lib/design-md.js     per-site DESIGN.md (pure functions)
-src/lib/generate.js      prompt + ZIP export (pure functions)
-test/                    unit tests: npm test (Node 20+)
-```
+**Careful with logged-in pages:** a capture of your email, a dashboard or an admin screen contains what was on screen, and its saved HTML and text samples do too. Check a project before you share it or commit its folder to a public repository. Imported projects are checked too: only Refboard's own kinds of files and links are accepted from a shared ZIP or folder.
 
 ## Limits
 
-- Screenshots capture what's visible on screen; scroll a tall section into view first.
-- Recording captures the visible part of the current tab only (not other windows), up to 60 seconds, without sound. The video shows the whole visible tab; the key frames and contact sheet show the area you drew. Keep the tab in front while recording.
-- Chrome blocks extensions on `chrome://` pages and the Chrome Web Store.
-- Font previews use the site's fonts only if they're installed on your computer; the names are always recorded.
+- Screenshots capture what's visible; scroll a tall section into view first.
+- Recording captures the visible part of the current tab only (not other windows), up to 60 seconds, without sound. The video shows the whole tab; the key frames and contact sheet show the area you drew. Keep the tab in front while recording.
+- Chrome doesn't let extensions run on `chrome://` pages or the Chrome Web Store.
+- Stylesheets served from another domain (common with CDNs) can't be read by extensions, so their hover states, keyframes, breakpoints and CSS variables are missing. Computed styles (colors, fonts, spacing, components) are still measured.
+- Closed shadow roots in web components can't be read; open ones are scanned.
+- Colors are converted to sRGB hex, so wide-gamut (P3) colors are clipped to the nearest sRGB value.
+- Font previews use a site's fonts only if they're installed on your computer; the names are always recorded.
+
+## Development
+
+```
+manifest.json            Manifest V3
+src/background.js        service worker: shortcuts, active project, screenshots, recording, toasts
+src/offscreen/           hidden page: records the tab and writes files to a chosen folder
+src/content/analyze.js   injected: measures the page's design system
+src/content/picker.js    injected: hover/click/drag picker (save mode and record mode)
+src/content/motion.js    injected while recording: animation data, element motion, scroll/hover/click
+src/content/ui-theme.js  injected: the shared look of everything Refboard draws on a page
+src/popup/               toolbar popup
+src/board/               the board page
+src/lib/db.js            IndexedDB storage (projects, references, media, settings)
+src/lib/fsstore.js       writes into a chosen folder (File System Access API)
+src/lib/downloads.js     writes into Downloads/Refboard (chrome.downloads)
+src/lib/paths.js         file names inside a project folder
+src/lib/images.js        thumbnails and cropping
+src/lib/recorder.js      records the tab, picks key frames, builds the contact sheet
+src/lib/motion.js        turns motion data into effects + CSS (pure functions)
+src/lib/project-docs.js  DESIGN.md, SKILL.md, PROMPT.md, references.md, tokens (pure functions)
+src/lib/design-md.js     per-site DESIGN.md (pure functions)
+src/lib/generate.js      merges many references into one set of tokens (pure functions)
+src/lib/zip.js           a small ZIP writer
+src/lib/unzip.js         reads ZIPs (stored or deflate) for Import project ZIP
+src/lib/share.js         finds and imports shared projects (ZIP or folder)
+src/lib/theme.css        design tokens and base controls for the board and popup
+test/                    unit tests (Node 20+): npm test
+test/e2e/                browser smoke test: loads the extension in Chromium
+scripts/pack.mjs         builds dist/refboard-v<version>.zip
+```
+
+```bash
+npm test
+```
+
+```bash
+npm install && npx playwright install chromium && npm run test:e2e
+```
+
+```bash
+npm run pack
+```
+
+`npm test` runs the unit tests (no install needed). `npm run test:e2e` loads the extension in Chromium and checks the analyzer, saving, the board's keyboard access and the popup; on Linux without a display, run it under `xvfb-run -a`. `npm run pack` builds the ZIP to attach to a release. GitHub Actions runs all three on every push.
 
 ## Roadmap
 
 - [x] Save pages and sections with notes, tags and projects; section picker; full design-system extraction
 - [x] Project folders on disk, keyboard shortcuts, area screen recording with motion analysis
-- [x] Professional DESIGN.md, SKILL.md, tokens (CSS, JSON, Tailwind) built per project
+- [x] DESIGN.md, SKILL.md and tokens (CSS, DTCG JSON, Tailwind v3 and v4) per project
+- [x] Share projects with a team as a ZIP or through a Git repo
+- [ ] Full-page (scrolling) screenshots
 - [ ] Optional AI pass (Claude API, your own key) to turn rough notes into a polished brief
 - [ ] MCP server so Claude Code can read projects directly
-- [ ] Full-page (scrolling) screenshots
+
+## License
+
+[MIT](LICENSE) © 2026 Tamanna Arora

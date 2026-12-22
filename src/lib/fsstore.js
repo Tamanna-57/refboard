@@ -5,8 +5,9 @@
 //
 // Works in any window context of the extension (board page, offscreen document).
 
-import { getSetting, setSetting, getPin, savePin, getBoard } from './db.js';
-import { pinPaths } from './paths.js';
+import { getSetting, setSetting, getPinFull, savePin, getBoard, listBoards, listPins } from './db.js';
+import { pinPaths, pathEntries } from './paths.js';
+import { toBlob } from './images.js';
 
 const ROOT_KEY = 'rootFolder';
 
@@ -76,17 +77,25 @@ async function removeEntry(root, relPath) {
   }
 }
 
-const dataUrlBlob = async (url) => (await fetch(url)).blob();
-
 export async function projectDir(root, board) {
   return dirAt(root, [board.folder]);
+}
+
+async function removeEntries(root, folder, rels) {
+  let dir;
+  try {
+    dir = await root.getDirectoryHandle(folder);
+  } catch {
+    return;
+  }
+  for (const rel of rels) await removeEntry(dir, rel);
 }
 
 // Writes one pin's media (screenshot / video / frames) into its project folder.
 // Returns true when written, false when the folder isn't connected right now.
 export async function syncPin(id) {
   const root = await writableRoot();
-  const pin = await getPin(id);
+  const pin = await getPinFull(id);
   if (!pin) return false;
   if (!root) {
     if (pin.synced !== false) await savePin({ ...pin, synced: false });
@@ -94,28 +103,46 @@ export async function syncPin(id) {
   }
   const board = await getBoard(pin.boardId);
   const dir = await projectDir(root, board);
-  // Moved to another project? Remove the old copies first.
-  if (pin.files?.folder && pin.files.folder !== board.folder) await removePinFiles(pin);
   const paths = pinPaths(pin);
-  if (paths.screenshot) await writeFile(dir, paths.screenshot, await dataUrlBlob(pin.image));
+  if (paths.screenshot && pin.image) await writeFile(dir, paths.screenshot, await toBlob(pin.image));
   if (paths.video && pin.video) await writeFile(dir, paths.video, pin.video);
-  for (let i = 0; i < (paths.frames || []).length; i++) await writeFile(dir, paths.frames[i], await dataUrlBlob(pin.frames[i].image));
-  if (paths.contactSheet) await writeFile(dir, paths.contactSheet, await dataUrlBlob(pin.contactSheet));
-  await savePin({ ...pin, files: { ...paths, folder: board.folder }, synced: true });
+  for (let i = 0; i < (paths.frames || []).length; i++) {
+    if (pin.frames[i]?.image) await writeFile(dir, paths.frames[i], await toBlob(pin.frames[i].image));
+  }
+  if (paths.contactSheet && pin.contactSheet) await writeFile(dir, paths.contactSheet, await toBlob(pin.contactSheet));
+  // Moved to another project or renamed? Remove the old copies, now that the new ones exist.
+  const old = pin.files;
+  if (old?.folder) {
+    const keep = new Set(old.folder === board.folder ? pathEntries(paths) : []);
+    const stale = pathEntries(old).filter((rel) => !keep.has(rel));
+    if (stale.length) await removeEntries(root, old.folder, stale);
+  }
+  const { image, video, contactSheet, frames, ...light } = pin;
+  await savePin({ ...light, frames: frames.map(({ image: _, ...f }) => f), files: { ...paths, folder: board.folder }, synced: true });
+  await writeIndex(root, [board.folder, old?.folder]);
   return true;
 }
 
 export async function removePinFiles(pin) {
   const root = await writableRoot();
   if (!root || !pin.files?.folder) return;
-  let dir;
-  try {
-    dir = await root.getDirectoryHandle(pin.files.folder);
-  } catch {
-    return;
+  await removeEntries(root, pin.files.folder, pathEntries(pin.files));
+  await writeIndex(root, [pin.files.folder]);
+}
+
+// Keeps each project's refboard.json current, so a folder that is shared (for
+// example committed to Git) always lists every capture in it. Build files
+// writes the same file, along with DESIGN.md and the rest.
+async function writeIndex(root, folders) {
+  const { buildRestoreJson } = await import('./project-docs.js');
+  const boards = await listBoards();
+  const pins = await listPins();
+  for (const folder of new Set(folders.filter(Boolean))) {
+    const board = boards.find((b) => b.folder === folder);
+    if (!board) continue;
+    const own = pins.filter((p) => p.boardId === board.id && p.synced === true).sort((a, b) => a.createdAt - b.createdAt);
+    await writeFile(await projectDir(root, board), 'refboard.json', buildRestoreJson(board, own));
   }
-  for (const rel of [pin.files.screenshot, pin.files.video, pin.files.contactSheet].filter(Boolean)) await removeEntry(dir, rel);
-  if (pin.files.frames?.length) await removeEntry(dir, pin.files.frames[0].split('/').slice(0, 2).join('/'));
 }
 
 // Writes a set of generated files ({ name, data }) into a project folder.

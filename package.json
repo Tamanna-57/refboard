@@ -1,10 +1,21 @@
 {
   "name": "refboard",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "private": true,
-  "description": "Chrome extension: save website references with notes and turn them into prompts for Claude Code.",
+  "description": "Chrome extension: save website design references (screenshots, sections, recordings) and turn them into DESIGN.md, tokens and a Claude Code skill.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.test.js"
-  }
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node test/e2e/smoke.mjs",
+    "pack": "node scripts/pack.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tamanna-57/refboard.git"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  },
+  "author": "Tamanna Arora"
 }

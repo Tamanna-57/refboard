@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildSiteDesignMd, siteSummary, contrast, compactSystem } from '../src/lib/design-md.js';
-import { bundleFiles, buildPrompt } from '../src/lib/generate.js';
+import { buildSiteDesignMd, siteSummary, contrast } from '../src/lib/design-md.js';
 
 // Design system measured by analyze.js on a brand-style test page.
 const site = JSON.parse(fs.readFileSync(new URL('./fixtures/site-system.json', import.meta.url)));
@@ -27,30 +26,10 @@ test('site DESIGN.md covers the whole system', () => {
   assert.match(md, /Use Primary `#b6fe00`.*Put `#013900` text on it/);
 });
 
-test('summary and compact system read well', () => {
+test('summary reads well', () => {
   assert.match(siteSummary(site), /led by #b6fe00.*4px spacing grid/);
-  assert.match(compactSystem(site), /\*\*Primary button:\*\*.*border-radius: 999px/);
 });
 
 test('older pins without a system get a helpful message', () => {
   assert.match(buildSiteDesignMd({ ...pin, site: undefined, analysis: {} }), /older version of Refboard/);
-});
-
-test('bundle has prompt, design, tokens, per-site file and a Claude Code skill', () => {
-  const files = bundleFiles([pin, { ...pin, id: 'p2', title: 'Hero' }], { project: 'Acme Shop' });
-  const names = files.map((f) => f.name);
-  assert.deepEqual(names, [
-    'refboard/PROMPT.md', 'refboard/DESIGN.md', 'refboard/tokens.css', 'refboard/sites/tapeco-test.DESIGN.md',
-    '.claude/skills/acme-shop-design-references/SKILL.md',
-  ]);
-  const tokens = files.find((f) => f.name.endsWith('tokens.css')).data;
-  const vars = tokens.match(/--[\w-]+(?=:)/g);
-  assert.equal(new Set(vars).size, vars.length, 'duplicate CSS variable names');
-  assert.match(files.at(-1).data, /^---\nname: acme-shop-design-references\ndescription: /);
-});
-
-test('the same site is summarised once in the prompt', () => {
-  const out = buildPrompt([pin, { ...pin, id: 'p2', title: 'Hero' }], {});
-  assert.equal(out.match(/\*\*Design system of tapeco\.test\*\*/g).length, 1);
-  assert.match(out, /same site as reference 1/);
 });

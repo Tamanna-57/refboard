@@ -11,18 +11,20 @@
   const MODE = window.__refboardPickerMode === 'record' ? 'record' : 'save';
   delete window.__refboardPickerMode;
 
+  // Keep in sync with src/lib/constants.js (content scripts can't import modules).
   const CATEGORIES = ['Layout', 'Typography', 'Color', 'Component', 'Animation', 'Interaction', 'Imagery', 'Copy'];
   const DRAG_THRESHOLD = 6;
-  const LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.2 28 9.1v13.8L16 29.8 4 22.9V9.1Z" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="2.4" stroke-linejoin="round"/><path d="M11.6 9.4h8.8v13.2L16 19.4l-4.4 3.2Z" fill="#fff"/></svg>';
+  const UI = window.__refboardUi || { css: '', icons: {} };
+  const LOGO = UI.icons.logo || '';
+  const CLOSE = UI.icons.close || '×';
 
   const host = document.createElement('refboard-picker');
   host.style.cssText = 'all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;';
-  const shadow = host.attachShadow({ mode: 'open' });
+  // Closed, so the page's own scripts can't read the note or press the buttons.
+  const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = `
     <style>
-      :host { all: initial; }
-      [hidden] { display: none !important; }
-      * { box-sizing: border-box; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+      ${UI.css}
       .overlay { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: transparent; }
       /* The box glides between targets; everything outside it is dimmed. */
       .box { position: fixed; top: 0; left: 0; border: 2px solid #fff; border-radius: 6px; pointer-events: none; display: none;
@@ -31,61 +33,50 @@
              transition: transform 160ms cubic-bezier(.2, .8, .2, 1), width 160ms cubic-bezier(.2, .8, .2, 1),
                          height 160ms cubic-bezier(.2, .8, .2, 1), border-radius 160ms ease, opacity 120ms ease; }
       .box.instant, .box.drawing { transition: none; }
-      :host(.record) .box { border-color: #ff3b30; box-shadow: 0 0 0 1.5px #ff3b30, 0 0 0 100vmax rgba(10, 10, 10, 0.32); }
-      :host(.record) .label { background: #ff3b30; }
+      :host(.record) .box { border-color: var(--rb-rec); box-shadow: 0 0 0 1.5px var(--rb-rec), 0 0 0 100vmax rgba(10, 10, 10, 0.32); }
+      :host(.record) .label { background: var(--rb-rec); }
       .box.drawing { border-style: dashed; }
       .label { position: fixed; top: 0; left: 0; display: none; align-items: center; gap: 6px; pointer-events: none; white-space: nowrap;
-               background: #0a0a0a; color: #fff; font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 6px;
+               background: var(--rb-ink); color: #fff; font-size: var(--rb-fs-sm); font-weight: 600; padding: 4px 9px; border-radius: var(--rb-r-sm);
                box-shadow: 0 4px 14px rgba(0,0,0,.25); will-change: transform;
                transition: transform 160ms cubic-bezier(.2, .8, .2, 1); }
       .label.instant { transition: none; }
-      .label small { font: 500 11px ui-monospace, Menlo, Consolas, monospace; color: #a3a3a3; }
-      .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #0a0a0a; color: #fff; white-space: nowrap;
-              font-size: 13px; padding: 9px 8px 9px 16px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      .label small { font: 500 var(--rb-fs-xs) var(--rb-mono); color: var(--rb-on-ink-2); }
+      .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--rb-ink); color: #fff; white-space: nowrap;
+              font-size: var(--rb-fs-base); padding: 9px 8px 9px 16px; border-radius: var(--rb-r-pill); box-shadow: var(--rb-shadow);
               pointer-events: none; display: flex; align-items: center; gap: 10px; opacity: .94; }
-      .hint kbd { background: #2a2a2a; border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: 12px; }
-      .hint button { border: 0; background: #2a2a2a; color: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; pointer-events: auto; }
-      .hint button:hover { background: #3a3a3a; }
+      .hint kbd { background: var(--rb-on-ink-1); border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: var(--rb-fs-sm); }
+      .hint .btn.dark { border-radius: var(--rb-r-pill); padding: 4px 10px; pointer-events: auto; }
+      .rec-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--rb-rec); margin-right: 6px; vertical-align: 1px; }
 
       .panel { position: fixed; top: 16px; right: 16px; width: 340px; max-height: calc(100vh - 32px); display: flex; flex-direction: column;
-               background: #fff; color: #0a0a0a; border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.25), 0 0 0 1px rgba(0,0,0,.08);
-               pointer-events: auto; font-size: 13px; overflow: hidden; }
+               background: var(--rb-surface); color: var(--rb-text); border-radius: var(--rb-r-xl); box-shadow: 0 18px 50px rgba(0,0,0,.25), 0 0 0 1px rgba(0,0,0,.08);
+               pointer-events: auto; font-size: var(--rb-fs-base); overflow: hidden; }
       .head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 10px 18px; }
-      .head h2 { font-size: 16px; font-weight: 700; margin: 0; flex: 1; color: #0a0a0a; }
-      .head svg { width: 24px; height: 24px; flex: none; }
-      .x { border: 0; background: none; width: 30px; height: 30px; border-radius: 7px; font-size: 20px; line-height: 1; color: #4a4a4a; cursor: pointer; }
-      .x:hover { background: #ececec; color: #0a0a0a; }
+      .head h2 { display: flex; align-items: center; gap: 6px; font-size: var(--rb-fs-lg); font-weight: 700; margin: 0; flex: 1; color: var(--rb-text); }
+      .head h2 svg { width: 18px; height: 18px; }
+      .head > svg { width: 24px; height: 24px; }
       .body { padding: 0 18px 6px; overflow: auto; flex: 1; }
-      .foot { display: flex; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid #ececec; background: #fff; }
-      .shot { width: 100%; max-height: 140px; object-fit: contain; background: #f4f4f4; border-radius: 8px; display: block; }
-      label { display: block; font-size: 12.5px; font-weight: 500; color: #8c8c8c; margin: 12px 0 5px; }
-      input, textarea, select { width: 100%; border: 1px solid #e3e3e3; border-radius: 8px; padding: 8px 10px; font-size: 13px;
-                                color: #0a0a0a; background: #fff; outline: none; }
-      input:focus, textarea:focus, select:focus { border-color: #0a0a0a; }
-      textarea { min-height: 72px; resize: vertical; line-height: 1.45; }
+      .foot { display: flex; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--rb-surface-3); background: var(--rb-surface); }
+      .foot .btn, .done .row .btn { flex: 1; padding: 9px 12px; }
+      .shot { width: 100%; max-height: 140px; object-fit: contain; background: var(--rb-surface-2); border-radius: var(--rb-r-md); display: block; }
+      .lbl { display: block; font-size: var(--rb-fs-sm); font-weight: 500; color: var(--rb-text-3); margin: 12px 0 5px; }
+      textarea.input { min-height: 72px; resize: vertical; line-height: 1.45; }
       .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-      .chip { border: 1px solid #e3e3e3; background: #fff; color: #4a4a4a; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
-      .chip[aria-pressed="true"] { background: #0a0a0a; border-color: #0a0a0a; color: #fff; }
-      .btn { flex: 1; border-radius: 8px; padding: 9px 12px; font-size: 13px; font-weight: 500; cursor: pointer;
-             border: 1px solid #e3e3e3; background: #fff; color: #0a0a0a; white-space: nowrap; }
-      .btn:hover { background: #f4f4f4; }
-      .btn.primary { background: #0a0a0a; border-color: #0a0a0a; color: #fff; }
-      .btn.primary:hover { background: #262626; }
-      .btn:disabled { opacity: .6; cursor: default; }
-      .meta { font-size: 11px; color: #8c8c8c; margin-top: 10px; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+      .meta { font: var(--rb-fs-xs) var(--rb-mono); color: var(--rb-text-3); margin-top: 10px; word-break: break-all; }
       .swatches { display: flex; gap: 4px; margin-top: 10px; flex-wrap: wrap; }
       .swatches i { width: 18px; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
       .done { padding: 6px 18px 18px; }
-      .done p { margin: 0 0 14px; color: #4a4a4a; }
+      .done p { margin: 0 0 14px; color: var(--rb-text-2); }
       .done .row { display: flex; gap: 8px; }
-      .error { color: #c62828; font-size: 12px; margin-top: 8px; }
+      .error { color: var(--rb-danger); font-size: var(--rb-fs-sm); margin-top: 8px; }
     </style>
     <div class="overlay"></div>
     <div class="box"></div>
     <div class="label"></div>
     <div class="hint">
-      <span>${MODE === 'record' ? '<b style="color:#ff6b61">● Record:</b> click an element or drag a box around the animation' : 'Click an element or drag to draw a box'} · <kbd>↑</kbd><kbd>↓</kbd> bigger / smaller · <kbd>Enter</kbd> pick</span>
-      <button type="button" data-act="exit">Cancel (Esc)</button>
+      <span>${MODE === 'record' ? '<span class="rec-dot"></span><b>Record:</b> click an element or drag a box around the animation' : 'Click an element or drag to draw a box'} · <kbd>↑</kbd><kbd>↓</kbd> bigger / smaller · <kbd>Enter</kbd> pick</span>
+      <button type="button" class="btn dark" data-act="exit">Cancel (Esc)</button>
     </div>
   `;
   if (MODE === 'record') host.classList.add('record');
@@ -105,13 +96,18 @@
     }
   }
 
-  function showNotice(text) {
+  function showNotice(text, { repick = false } = {}) {
     shadow.querySelectorAll('.panel').forEach((n) => n.remove());
     const n = document.createElement('div');
     n.className = 'panel';
-    n.innerHTML = `<div class="head">${LOGO}<h2>Refboard</h2><button class="x" title="Close">×</button></div><div class="done"><p></p></div>`;
+    n.setAttribute('role', 'alert');
+    n.innerHTML = `<div class="head">${LOGO}<h2>Refboard</h2><button class="icon-btn" data-act="close" aria-label="Close" title="Close">${CLOSE}</button></div><div class="done"><p></p>${repick ? '<div class="row"><button class="btn primary" data-act="repick">Try again</button></div>' : ''}</div>`;
     n.querySelector('p').textContent = text;
-    n.querySelector('.x').onclick = cleanup;
+    n.querySelector('[data-act="close"]').onclick = cleanup;
+    n.querySelector('[data-act="repick"]')?.addEventListener('click', () => {
+      n.remove();
+      startPicking();
+    });
     shadow.appendChild(n);
   }
 
@@ -375,20 +371,27 @@
       viewport: { width: innerWidth, height: innerHeight },
     });
     if (shot === null) return; // extension was reloaded; notice already shown
+    if (!shot?.image) return showNotice(`The screenshot didn't work: ${shot?.error || 'unknown error'}`, { repick: true });
     showPanel(measure(), shot);
   }
 
   // Record mode: hand the chosen area to the background worker and get out of the way.
+  // Errors are shown by the background as a toast.
   async function startRecordingArea(r, title) {
+    // Only the part of the area that is on screen can be recorded.
+    const x = Math.max(0, r.left);
+    const y = Math.max(0, r.top);
+    const width = Math.min(r.left + r.width, innerWidth) - x;
+    const height = Math.min(r.top + r.height, innerHeight) - y;
+    if (width < 8 || height < 8) return showNotice('That area is off screen. Scroll it into view and pick it again.', { repick: true });
     cleanup();
     await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-    const res = await send({
+    await send({
       type: 'recordRegion',
-      rect: { x: Math.round(Math.max(0, r.left)), y: Math.round(Math.max(0, r.top)), width: Math.round(r.width), height: Math.round(r.height) },
+      rect: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) },
       viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 },
       title,
     });
-    if (res && !res.ok) alert(`Refboard could not start recording: ${res.error}`);
   }
 
   function pickElement(el) {
@@ -415,21 +418,23 @@
     const { boards = [], lastBoardId } = (await send({ type: 'getBoards' })) || {};
     const panel = document.createElement('div');
     panel.className = 'panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Save to Refboard');
     panel.innerHTML = `
-      <div class="head">${LOGO}<h2>Save to Refboard</h2><button class="x" data-act="close" title="Close without saving (Esc)">×</button></div>
+      <div class="head">${LOGO}<h2>Save to Refboard</h2><button class="icon-btn" data-act="close" aria-label="Close without saving" title="Close without saving (Esc)">${CLOSE}</button></div>
       <div class="body">
-        ${shot?.image ? `<img class="shot" alt="">` : ''}
-        <label for="rb-title">Title</label>
-        <input id="rb-title">
-        <label for="rb-note">What do you want to use from this?</label>
-        <textarea id="rb-note" placeholder="e.g. The way the nav shrinks into a pill on scroll, and the blurred background"></textarea>
-        <label>Focus</label>
-        <div class="chips"></div>
-        <label for="rb-tags">Tags</label>
-        <input id="rb-tags" placeholder="comma separated, e.g. saas, dark, pricing">
-        <label for="rb-board">Board</label>
-        <select id="rb-board"></select>
-        <input id="rb-new-board" placeholder="New board name" hidden style="margin-top:6px">
+        ${shot?.image ? `<img class="shot" alt="Screenshot of the selected area">` : ''}
+        <label class="lbl" for="rb-title">Title</label>
+        <input class="input" id="rb-title">
+        <label class="lbl" for="rb-note">What do you want to use from this?</label>
+        <textarea class="input" id="rb-note" placeholder="e.g. The way the nav shrinks into a pill on scroll, and the blurred background"></textarea>
+        <span class="lbl" id="rb-focus">Focus</span>
+        <div class="chips" role="group" aria-labelledby="rb-focus"></div>
+        <label class="lbl" for="rb-tags">Tags</label>
+        <input class="input" id="rb-tags" placeholder="comma separated, e.g. saas, dark, pricing">
+        <label class="lbl" for="rb-board">Project</label>
+        <select class="input" id="rb-board"></select>
+        <input class="input" id="rb-new-board" placeholder="New project name" aria-label="New project name" hidden style="margin-top:6px">
         <div class="swatches"></div>
         <div class="meta"></div>
         <div class="error" hidden></div>
@@ -463,7 +468,7 @@
     }
     const select = $('#rb-board');
     for (const b of boards) select.add(new Option(b.name, b.id, false, b.id === lastBoardId));
-    select.add(new Option('+ New board…', '__new'));
+    select.add(new Option('+ New project…', '__new'));
     const newBoard = $('#rb-new-board');
     select.onchange = () => {
       newBoard.hidden = select.value !== '__new';
@@ -507,21 +512,22 @@
         err.textContent = res?.error || 'Could not save. Try again.';
         return;
       }
-      showSaved(panel, res.id);
+      showSaved(panel, res.id, select.value === '__new' ? newBoard.value.trim() || 'Untitled' : select.selectedOptions[0]?.text || 'your project');
     };
   }
 
   // After saving: offer Undo (in case it was a mistake) or picking another section.
-  function showSaved(panel, id) {
+  function showSaved(panel, id, projectName) {
     panel.innerHTML = `
-      <div class="head">${LOGO}<h2>Saved ✓</h2><button class="x" data-act="close" title="Close">×</button></div>
-      <div class="done">
-        <p>Added to your board. Saved the wrong thing? Undo removes it.</p>
+      <div class="head">${LOGO}<h2>Saved ${UI.icons.check || ''}</h2><button class="icon-btn" data-act="close" aria-label="Close" title="Close">${CLOSE}</button></div>
+      <div class="done" role="status">
+        <p></p>
         <div class="row">
           <button class="btn" data-act="undo">Undo</button>
           <button class="btn primary" data-act="another">Pick another</button>
         </div>
       </div>`;
+    panel.querySelector('.done p').textContent = `Added to ${projectName}. Saved the wrong thing? Undo removes it.`;
     const timer = setTimeout(cleanup, 6000);
     panel.addEventListener('pointerenter', () => clearTimeout(timer), { once: true });
     panel.querySelector('[data-act="close"]').onclick = () => {

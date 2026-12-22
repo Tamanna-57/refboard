@@ -11,32 +11,34 @@
   <aside class="sidebar">
     <div class="brand">
       <img class="logo" src="../../icons/logo.svg" alt="">
-      <div><b>Refboard</b><small>Save references, generate prompts</small></div>
+      <div><b>Refboard</b><small>Design references for Claude Code</small></div>
     </div>
 
     <section class="folder-box" id="folder-box"></section>
 
-    <nav>
-      <h3>Projects</h3>
+    <nav aria-labelledby="projects-heading">
+      <h2 id="projects-heading">Projects</h2>
       <ul id="boards"></ul>
       <button class="link" id="new-board">+ New project</button>
     </nav>
 
     <section>
-      <h3>Focus</h3>
+      <h2>Focus</h2>
       <div class="chips" id="category-filter"></div>
     </section>
 
     <section>
-      <h3>Tags</h3>
+      <h2>Tags</h2>
       <div class="tags" id="tag-filter"></div>
     </section>
 
     <footer>
+      <button class="link" id="open-folder" title="A project folder from a teammate or a Git repo, or your Refboard folder after Chrome data was cleared">Open project folder…</button>
+      <button class="link" id="import-zip" title="A ZIP made with Export">Import project ZIP…</button>
       <button class="link" id="export">Export backup</button>
       <button class="link" id="import">Import backup</button>
-      <button class="link" id="restore">Restore from folder</button>
-      <input type="file" id="import-file" accept="application/json,.json" hidden>
+      <input type="file" id="import-file" accept="application/json,.json" hidden aria-label="Backup file">
+      <input type="file" id="import-zip-file" accept=".zip,application/zip" hidden aria-label="Project ZIP">
       <span class="version" id="version"></span>
     </footer>
   </aside>
@@ -54,7 +56,7 @@
         </div>
       </div>
       <div class="controls">
-        <input class="input search" id="search" type="search" placeholder="Search notes, titles, sites…">
+        <input class="input search" id="search" type="search" placeholder="Search notes, titles, sites…" aria-label="Search references">
         <div class="select-bar" id="select-bar" hidden>
           <span id="selected-count">0 selected</span>
           <button class="btn" id="select-all">Select all</button>
@@ -62,12 +64,12 @@
           <button class="btn" id="cancel-select">Cancel</button>
         </div>
         <button class="btn" id="toggle-select">Select</button>
-        <button class="btn" id="generate" disabled>Export ZIP</button>
+        <button class="btn" id="generate" disabled>Export</button>
         <button class="btn primary" id="build" hidden>Build files</button>
       </div>
     </header>
 
-    <div class="grid" id="grid"></div>
+    <div class="grid" id="grid" aria-label="References"></div>
 
     <div class="empty" id="empty" hidden>
       <img class="logo" src="../../icons/logo.svg" alt="">
@@ -80,7 +82,9 @@
 
   <dialog id="detail" class="modal wide"></dialog>
   <dialog id="generator" class="modal wide"></dialog>
+  <dialog id="ask" class="ask-modal"></dialog>
   <div class="toast" id="toast" hidden><span></span><button type="button" hidden></button></div>
+  <div class="sr-only" id="live" role="status" aria-live="polite"></div>
 
   <script type="module" src="board.js"></script>
 </body>

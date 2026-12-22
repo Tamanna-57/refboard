@@ -1,0 +1,155 @@
+// Browser smoke test: loads the extension in Chromium and checks the things unit
+// tests can't (the page analyzer, saving, the board's keyboard access, the popup).
+//
+//   npm install && npx playwright install chromium
+//   npm run test:e2e            (Linux without a display: xvfb-run -a npm run test:e2e)
+//
+// The extension is copied to a temp folder with access to every page, so the test
+// doesn't need a keyboard shortcut or toolbar click to grant it (activeTab).
+import { chromium } from 'playwright';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'refboard-e2e-'));
+const EXT = path.join(tmp, 'ext');
+fs.mkdirSync(EXT);
+for (const f of ['manifest.json', 'src', 'icons']) fs.cpSync(path.join(ROOT, f), path.join(EXT, f), { recursive: true });
+const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json')));
+manifest.host_permissions = ['<all_urls>'];
+fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify(manifest));
+
+const site = fs.readFileSync(path.join(ROOT, 'test/e2e/site.html'));
+const server = http.createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(site));
+await new Promise((r) => server.listen(0, r));
+const SITE = `http://localhost:${server.address().port}/`;
+
+const ctx = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
+  headless: false,
+  viewport: { width: 1280, height: 800 },
+  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+});
+const errors = [];
+const watch = (p, label) => p.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
+let failures = 0;
+const check = (ok, label, detail = '') => {
+  if (!ok) failures++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${label}${!ok && detail ? `\n      ${detail}` : ''}`);
+};
+
+try {
+  const isOurs = (w) => w.url().endsWith('/src/background.js');
+  let sw = ctx.serviceWorkers().find(isOurs);
+  while (!sw) sw = await ctx.waitForEvent('serviceworker').then((w) => (isOurs(w) ? w : null));
+  const extId = sw.url().split('/')[2];
+
+  const page = await ctx.newPage();
+  watch(page, 'site');
+  await page.goto(SITE);
+  const tabId = await sw.evaluate(async (url) => (await chrome.tabs.query({})).find((t) => t.url === url).id, SITE);
+  const windowId = await sw.evaluate(async (id) => (await chrome.tabs.get(id)).windowId, tabId);
+
+  // The analyzer on a page written with modern CSS.
+  const data = await sw.evaluate(async (id) => {
+    await chrome.scripting.executeScript({ target: { tabId: id }, files: ['src/content/analyze.js'] });
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => window.__refboardAnalyze.page() });
+    return result;
+  }, tabId);
+  const sys = data.site;
+  const hexes = sys.colors.map((c) => c.hex);
+  check(sys.components.buttons.length >= 2, 'oklch() button is detected', JSON.stringify(sys.components.buttons));
+  check(hexes.includes('#277fff'), 'oklch() colors are converted to hex', hexes.join(' '));
+  check(sys.cssVars['--brand'], 'CSS variables inside @layer are read', JSON.stringify(sys.cssVars));
+  check(sys.breakpoints.includes(768), 'range media queries (width >= 48rem) are read', JSON.stringify(sys.breakpoints));
+  check(hexes.includes('#7828c8'), 'web components (shadow DOM) are scanned', hexes.join(' '));
+
+  // Saving, as the popup does.
+  const board = await ctx.newPage();
+  watch(board, 'board');
+  await board.goto(`chrome-extension://${extId}/src/board/board.html`);
+  await page.bringToFront();
+  await page.waitForTimeout(1000); // let the tab paint before the first screenshot
+  const send = (msg) => board.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const saved = [];
+  for (let i = 0; i < 3; i++) saved.push(await send({ type: 'savePage', tabId, windowId, fields: { board: i === 0 ? '__new' : 'inbox' } }));
+  check(saved.every((r) => r.ok), 'three screenshots in a row are all saved', JSON.stringify(saved));
+  check(saved[0].boardName === 'Inbox', 'an unknown project falls back to the active one', saved[0].boardName);
+  const names = await board.evaluate(async (ids) => {
+    const db = await import('../lib/db.js');
+    return Promise.all(ids.map(async (id) => (id ? (await db.getPin(id))?.files?.screenshot : null)));
+  }, saved.map((r) => r.id || null));
+  check(new Set(names).size === 3, 'each screenshot gets its own file name', names.join(' | '));
+
+  // The board, with the keyboard only.
+  await board.bringToFront();
+  await board.reload();
+  await board.waitForSelector('.card-open');
+  const reached = [];
+  for (let i = 0; i < 30; i++) {
+    await board.keyboard.press('Tab');
+    reached.push(await board.evaluate(() => document.activeElement.className));
+  }
+  check(reached.includes('card-open') && reached.includes('trash'), 'cards and their delete buttons are reachable with Tab', reached.join(', '));
+  await board.focus('.card-open');
+  await board.keyboard.press('Enter');
+  await board.waitForSelector('#detail[open]');
+  check(true, 'Enter opens a card');
+  await board.keyboard.press('Escape');
+  check(await board.evaluate(() => document.activeElement.classList.contains('card-open')), 'closing the dialog returns focus to the card');
+
+  // Export uses the same generator as Build; the skill's frontmatter must stay valid YAML.
+  await board.click('#generate');
+  await board.fill('#generator [name=project]', 'Client: Acme #2');
+  await board.click('#generator [data-tab="SKILL.md"]');
+  const skill = await board.$eval('#generator .output', (t) => t.value);
+  const description = skill.match(/^description: (.*)$/m)?.[1] || '';
+  check(description.startsWith('"') && JSON.parse(description).includes('Client: Acme #2'), 'SKILL.md description is quoted', description);
+
+  // Share: the exported ZIP brings the references back on another board.
+  const zip = await board.evaluate(() => new Promise((resolve) => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = (blob) => {
+      if (blob.type === 'application/zip') blob.arrayBuffer().then((b) => resolve([...new Uint8Array(b)]));
+      return original(blob);
+    };
+    document.querySelector('#generator [data-act=zip]').click();
+  }));
+  await board.keyboard.press('Escape');
+  const zipPath = path.join(tmp, 'shared.zip');
+  fs.writeFileSync(zipPath, Buffer.from(zip));
+  await board.evaluate(async () => {
+    const db = await import('../lib/db.js');
+    for (const p of await db.listPins()) await db.deletePin(p.id);
+  });
+  await board.reload();
+  await board.evaluate(() => (document.querySelector('#toast span').textContent = ''));
+  await board.setInputFiles('#import-zip-file', zipPath);
+  await board.waitForFunction(() => /new|failed|No Refboard/.test(document.querySelector('#toast span').textContent) && !/Writing|Reading/.test(document.querySelector('#toast span').textContent), null, { timeout: 30000 });
+  const back = await board.evaluate(async () => {
+    const db = await import('../lib/db.js');
+    const pins = await db.listPins();
+    return { n: pins.length, images: (await Promise.all(pins.map((p) => db.getPinFull(p.id)))).filter((p) => p.image).length };
+  });
+  check(back.n === 3 && back.images === 3, 'a shared project ZIP imports with its screenshots', `${await board.$eval('#toast span', (s) => s.textContent)} ${JSON.stringify(back)}`);
+
+  // The popup fits in Chrome's 600px popup.
+  const popup = await ctx.newPage();
+  watch(popup, 'popup');
+  await popup.setViewportSize({ width: 392, height: 600 });
+  await popup.goto(`chrome-extension://${extId}/src/popup/popup.html`);
+  await popup.waitForSelector('#project option', { state: 'attached' });
+  const height = await popup.evaluate(() => Math.ceil(document.querySelector('main').getBoundingClientRect().bottom + 16));
+  check(height <= 600, 'popup fits in 600px', `${height}px`);
+
+  check(errors.length === 0, 'no errors in any page', errors.join('\n      '));
+} finally {
+  await ctx.close();
+  server.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
+process.exit(failures ? 1 : 0);

@@ -1,26 +1,14 @@
 // Hidden offscreen document. The service worker can't record video or use the
 // File System Access API reliably, so it hands that work to this page.
 
-import { savePin, getPin, uid } from '../lib/db.js';
+import { savePin, getPinFull, uid } from '../lib/db.js';
 import { syncPin, removePinFiles } from '../lib/fsstore.js';
 import { pinPaths } from '../lib/paths.js';
 import { startRecording } from '../lib/recorder.js';
 import { analyzeMotion } from '../lib/motion.js';
+import { thumbnail, toBlob } from '../lib/images.js';
 
-let session = null; // { recording, meta }
-
-async function thumbnail(dataUrl, width = 520) {
-  const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
-  const ratio = Math.min(1, width / bmp.width);
-  const c = new OffscreenCanvas(Math.round(bmp.width * ratio), Math.round(bmp.height * ratio));
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
-  return new Promise((r) => {
-    const fr = new FileReader();
-    fr.onload = () => r(fr.result);
-    fr.readAsDataURL(blob);
-  });
-}
+let session = null; // { recording, meta, rect }
 
 const handlers = {
   async recStart({ streamId, rect, viewport, meta, maxMs }) {
@@ -36,7 +24,9 @@ const handlers = {
     });
     const recording = startRecording(stream, rect, viewport, {
       maxMs,
-      onLimit: () => chrome.runtime.sendMessage({ type: 'recStop', reason: 'limit' }),
+      onLimit: () => chrome.runtime.sendMessage({ type: 'recStop', reason: 'limit' }).catch(() => {}),
+      // The tab was closed or the capture ended: save what was recorded.
+      onEnded: () => chrome.runtime.sendMessage({ type: 'recStop', reason: 'ended' }).catch(() => {}),
     });
     session = { recording, meta, rect };
     return { ok: true };
@@ -71,7 +61,14 @@ const handlers = {
     };
     await savePin(pin);
     chrome.runtime.sendMessage({ type: 'pinsChanged' }).catch(() => {});
-    return { ok: true, id: pin.id, effects: analysis.effects.length, seconds: Math.round(result.duration / 100) / 10 };
+    return { ok: true, id: pin.id, effects: analysis.effects.length, frames: result.frames.length, seconds: Math.round(result.duration / 100) / 10 };
+  },
+
+  // Throws away a recording whose start failed half way.
+  async recCancel() {
+    session?.recording.cancel();
+    session = null;
+    return { ok: true };
   },
 
   async recActive() {
@@ -81,15 +78,15 @@ const handlers = {
   // The service worker can't make blob: URLs, which chrome.downloads needs for big
   // files (data: URLs over 2MB are rejected). Make them here, one per file.
   async blobUrls({ id }) {
-    const pin = await getPin(id);
+    const pin = await getPinFull(id);
     if (!pin) return { urls: [] };
     const paths = pinPaths(pin);
-    const blobOf = async (dataUrl) => (await fetch(dataUrl)).blob();
     const urls = [];
-    if (paths.screenshot) urls.push({ rel: paths.screenshot, url: URL.createObjectURL(await blobOf(pin.image)) });
-    if (paths.video && pin.video) urls.push({ rel: paths.video, url: URL.createObjectURL(pin.video) });
-    for (let i = 0; i < (paths.frames || []).length; i++) urls.push({ rel: paths.frames[i], url: URL.createObjectURL(await blobOf(pin.frames[i].image)) });
-    if (paths.contactSheet) urls.push({ rel: paths.contactSheet, url: URL.createObjectURL(await blobOf(pin.contactSheet)) });
+    const add = async (rel, src) => src && urls.push({ rel, url: URL.createObjectURL(await toBlob(src)) });
+    if (paths.screenshot) await add(paths.screenshot, pin.image);
+    if (paths.video) await add(paths.video, pin.video);
+    for (let i = 0; i < (paths.frames || []).length; i++) await add(paths.frames[i], pin.frames[i]?.image);
+    if (paths.contactSheet) await add(paths.contactSheet, pin.contactSheet);
     return { urls };
   },
 
