@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Acme — Refboard smoke test page</title>
+<style>
+@layer theme { :root { --brand: oklch(0.62 0.21 259); --space-4: 16px; } }
+@layer base { body { margin:0; font: 16px/1.5 system-ui, sans-serif; color: rgb(20,20,20); background: #fafafa; } }
+@media (width >= 48rem) { .grid { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1024px) { .wrap { max-width: 960px; } }
+.wrap { max-width: 1100px; margin: 0 auto; padding: 32px; }
+h1 { font-size: 48px; font-weight: 800; letter-spacing: -1px; }
+h2 { font-size: 32px; } h3 { font-size: 20px; }
+.btn-ok { display:inline-block; background: oklch(0.62 0.21 259); color: white; padding: 10px 18px; border-radius: 999px; border:0; font-weight:600; }
+.btn-rgb { display:inline-block; background: #ff5500; color: white; padding: 10px 18px; border-radius: 8px; border:0; font-weight:600; transition: background-color .2s ease; }
+.btn-rgb:hover { background: #cc4400; }
+.grid { display:grid; gap: 24px; }
+.card { background: white; border-radius: 16px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.08); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+.card:hover { transform: translateY(-4px); }
+.tw4 { color: oklch(0.45 0.18 150); background: oklch(0.97 0.02 150); padding: 8px 12px; border-radius: 8px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner { width: 24px; height: 24px; border-radius: 50%; border: 3px solid #ddd; border-top-color: #ff5500; animation: spin 1s linear infinite; }
+</style></head><body><div class="wrap">
+<h1>Acme makes things</h1><p>Body paragraph text that is long enough to count as body copy for the scan.</p>
+<p class="tw4">Tailwind v4 style badge text in oklch green</p>
+<a class="btn-ok" href="#">Get started</a> <button class="btn-rgb">Sign up</button>
+<div class="spinner"></div>
+<h2>Features</h2>
+<div class="grid"><div class="card"><h3>Fast</h3><p>Card body text one.</p></div><div class="card"><h3>Cheap</h3><p>Card body text two.</p></div><div class="card"><h3>Good</h3><p>Card body text three.</p></div></div>
+<acme-badge></acme-badge>
+<script>
+customElements.define('acme-badge', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<style>span{display:inline-block;background:rgb(120,40,200);color:#fff;padding:6px 12px;border-radius:8px;font-size:13px}</style><span>Shadow DOM badge text</span>'; }
+});
+</script>
+<div style="height:1200px"></div>
+</div></body></html>
