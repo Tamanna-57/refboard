@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Refboard",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Save website screenshots, sections and screen recordings into project folders, then turn them into DESIGN.md, tokens and a Claude Code skill.",
   "minimum_chrome_version": "116",
   "action": {

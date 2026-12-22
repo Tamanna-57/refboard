@@ -32,6 +32,9 @@ function hexColor(v) {
   return '#' + hex2(r) + hex2(g) + hex2(b) + (a < 1 ? hex2(a * 255) : '');
 }
 
+// Every color inside a value, so a shadow keeps its offsets and blur.
+const hexColors = (v) => String(v).replace(/rgba?\([^)]+\)/g, (m) => hexColor(m));
+
 const ms = (v) => (String(v).endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000);
 
 // "opacity 0.6s cubic-bezier(...) 0.1s, transform 0.6s ease" → { opacity: {...}, transform: {...} }
@@ -89,7 +92,7 @@ export function describeChange(prop, from, to) {
   }
   if (prop === 'filter') return { text: `filter changes ${from} → ${to}`, from, to };
   if (prop === 'clipPath') return { text: 'is revealed with a clip-path animation', from, to };
-  if (prop === 'boxShadow') return { text: 'shadow changes (elevation)', from: hexColor(from), to: hexColor(to) };
+  if (prop === 'boxShadow') return { text: 'shadow changes (elevation)', from: hexColors(from), to: hexColors(to) };
   if (prop === 'width' || prop === 'height') {
     if (Math.abs(parseFloat(from) - parseFloat(to)) < 2) return null;
     return { text: `${prop} ${Math.round(parseFloat(from))}px → ${Math.round(parseFloat(to))}px`, from, to };
@@ -114,6 +117,14 @@ function triggerFor(t, events, alreadyRunning) {
 }
 
 /* ---------- main ---------- */
+
+// Samples arrive every ~100ms while something animates; a pause longer than this ends the change.
+const RUN_GAP_MS = 600;
+export function firstRunEnd(series) {
+  let end = 1;
+  while (end + 1 < series.length && series[end + 1][0] - series[end][0] <= RUN_GAP_MS) end++;
+  return end;
+}
 
 function median(nums) {
   const s = [...nums].sort((a, b) => a - b);
@@ -170,8 +181,10 @@ export function analyzeMotion(data) {
   const groups = new Map();
   for (const c of data.changes || []) {
     const first = c.series[1];
-    const last = c.series[c.series.length - 1];
     const loop = isLoop(c.series);
+    // A hover in and out (A → B → A) is two changes: the effect is the first one.
+    // Measuring to the last change would report how long the pointer stayed.
+    const last = loop || c.prop === 'position' ? c.series[c.series.length - 1] : c.series[firstRunEnd(c.series)];
     const d = describeChange(c.prop, c.series[0][1], loop ? c.series[0][1] : last[1]);
     if (!d && !loop) continue;
     const tStart = first[0];

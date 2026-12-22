@@ -1,6 +1,6 @@
 # Refboard — project notes
 
-## Status (v0.6.0)
+## Status (v0.6.1)
 
 The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed, including R1 (MIT license, © Tamanna Arora). Fixing also turned up **B24**, which is fixed too. v0.6.0 adds sharing projects with a team, as a ZIP or through a Git repo (see the README).
 

@@ -49,6 +49,13 @@
   }
 
   const hex2 = (n) => n.toString(16).padStart(2, '0');
+  // "#22864a" / "#22864a80" → { r, g, b, a }
+  const fromHex = (h) => {
+    const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(h || '');
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: m[2] ? parseInt(m[2], 16) / 255 : 1 };
+  };
   const toHex = (c) => '#' + hex2(c.r) + hex2(c.g) + hex2(c.b) + (c.a < 1 ? hex2(Math.round(c.a * 255)) : '');
 
   function luminance({ r, g, b }) {
@@ -274,8 +281,11 @@
       if (el.tagName.toLowerCase() !== 'svg') pushChildren(el);
     }
 
+    // The most used filled button's color is the strongest hint of the brand color.
+    const brandHint = buttons.top().map((e) => fromHex(JSON.parse(e.value)['background-color'])).find((c) => c && c.a >= 0.5 && saturation(c) > 0.35 && luminance(c) < 0.92);
+
     return {
-      colors: semanticColors(colors, root),
+      colors: semanticColors(colors, root, brandHint),
       typography: typography(families, typeScale, weights, lineHeights, letterSpacings, textElements),
       spacing: spacingScale(spacing),
       radius: radii.top(8).map((e) => ({ value: e.value === 'full' ? '9999px' : `${e.value}px`, count: e.count, full: e.value === 'full' }))
@@ -385,7 +395,7 @@
 
   /* ---------- colors → semantic roles ---------- */
 
-  function semanticColors(map, root) {
+  function semanticColors(map, root, brandHint) {
     // Merge near-duplicates (e.g. #ffffff vs #fefefe) into the more used one.
     const all = [...map.values()].map((e) => ({ ...e, total: e.text * 400 + e.bg + e.border * 300 }));
     all.sort((a, b) => b.total - a.total);
@@ -402,10 +412,18 @@
     }
 
     // The page background is the biggest background area (or white by default).
-    let pageBg = kept.filter((e) => e.bg > 0).sort((a, b) => b.bg - a.bg)[0];
-    if (!pageBg && root === document.body) {
-      pageBg = { c: { r: 255, g: 255, b: 255, a: 1 }, hex: '#ffffff', text: 0, bg: 1, border: 0, total: 1, tags: new Set(['html']) };
-      kept.push(pageBg);
+    // A section's background is the color behind it, which often comes from a
+    // parent: otherwise its biggest filled element (say, a button) would be taken for it.
+    let pageBg = root === document.body ? kept.filter((e) => e.bg > 0).sort((a, b) => b.bg - a.bg)[0] : null;
+    if (!pageBg) {
+      let c = null;
+      for (let n = root; n && n.nodeType === 1 && !c; n = n.parentElement) c = parseColor(getComputedStyle(n).backgroundColor);
+      c ||= { r: 255, g: 255, b: 255, a: 1 };
+      pageBg = kept.find((k) => colorDistance(k.c, c) < 12);
+      if (!pageBg) {
+        pageBg = { c, hex: toHex(c), text: 0, bg: 1, border: 0, total: 1, tags: new Set(['html']) };
+        kept.push(pageBg);
+      }
     }
 
     const totalText = kept.reduce((s, e) => s + e.text, 0) || 1;
@@ -416,10 +434,12 @@
     const saturated = kept
       .filter((e) => e.c.a >= 0.5 && saturation(e.c) > 0.35 && luminance(e.c) < 0.92 && !darkText(e) && e !== pageBg)
       .sort((a, b) => (b.bg / totalBg) * 2 + b.text / totalText - ((a.bg / totalBg) * 2 + a.text / totalText));
-    const primary = saturated[0];
+    // Prefer the main button's color: a big pale tint or a dark heading color
+    // can be used more, but the button is what the brand puts forward.
+    const primary = (brandHint && saturated.find((e) => colorDistance(e.c, brandHint) < 24)) || saturated[0];
 
     // Drop colors that barely appear (a stray default border, a 1px divider).
-    const meaningful = kept.filter((e) => e === pageBg || e.text / totalText > 0.005 || e.bg / totalBg > 0.002 || e.border >= 3);
+    const meaningful = kept.filter((e) => e === pageBg || e === primary || e.text / totalText > 0.005 || e.bg / totalBg > 0.002 || e.border >= 3);
 
     const out = meaningful.slice(0, 18).map((e) => {
       const lum = luminance(e.c);
