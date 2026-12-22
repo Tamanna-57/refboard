@@ -6,6 +6,11 @@
 export const ROOT = 'Refboard';
 export const downloadPath = (folder, rel) => `${ROOT}/${folder}/${rel}`;
 
+// Chrome renames a download whose type doesn't match its extension (SKILL.md
+// sent as text/plain is saved as SKILL.txt), so every file gets its own type.
+const TYPES = { md: 'text/markdown', css: 'text/css', js: 'text/javascript', json: 'application/json', png: 'image/png', jpg: 'image/jpeg', webm: 'video/webm', mp4: 'video/mp4' };
+export const mimeFor = (name) => TYPES[String(name).split('.').pop().toLowerCase()] || 'application/octet-stream';
+
 function waitForDownload(id) {
   return new Promise((resolve) => {
     const done = (state) => {
@@ -50,9 +55,20 @@ export function downloadFiles(files) {
   });
 }
 
-// Deletes files Refboard downloaded earlier (Chrome only allows this for its own downloads).
+// True only for a download this extension made, at the path we expect.
+// chrome.downloads.removeFile works on ANY download in the profile, so an id
+// from another computer (a backup, a shared refboard.json) must never reach it.
+async function isOurs(id, filename) {
+  if (typeof id !== 'number') return false;
+  const [item] = await chrome.downloads.search({ id }).catch(() => []);
+  if (!item || item.byExtensionId !== chrome.runtime.id) return false;
+  return item.filename.replace(/\\/g, '/').endsWith(`/${filename}`);
+}
+
+// Deletes files Refboard downloaded earlier. ids: { [filename]: downloadId }
 export async function removeDownloads(ids) {
-  for (const id of Object.values(ids || {})) {
+  for (const [filename, id] of Object.entries(ids || {})) {
+    if (!(await isOurs(id, filename))) continue;
     await chrome.downloads.removeFile(id).catch(() => {});
     await chrome.downloads.erase({ id }).catch(() => {});
   }

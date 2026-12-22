@@ -1,48 +1,22 @@
 import { listBoards, createBoard, getBoard, getPin, savePin, deletePin, uid, getStorageMode, DEFAULT_BOARD } from './lib/db.js';
 import { downloadFiles, downloadPath, removeDownloads, showInFolder, ROOT } from './lib/downloads.js';
 import { pinPaths } from './lib/paths.js';
+import { crop, thumbnail } from './lib/images.js';
 
 const BOARD_URL = chrome.runtime.getURL('src/board/board.html');
 const OFFSCREEN_URL = 'src/offscreen/offscreen.html';
-const THUMB_WIDTH = 520;
 const MAX_RECORDING_MS = 60000;
 
-/* ---------- images ---------- */
-
-async function blobToDataUrl(blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${blob.type};base64,${btoa(binary)}`;
-}
-
-async function loadBitmap(dataUrl) {
-  return createImageBitmap(await (await fetch(dataUrl)).blob());
-}
-
-// Crops a screenshot of the visible tab down to one element's rectangle.
-async function crop(dataUrl, rect, viewport) {
-  const bmp = await loadBitmap(dataUrl);
-  const scale = bmp.width / viewport.width;
-  const x = Math.max(0, rect.x) * scale;
-  const y = Math.max(0, rect.y) * scale;
-  const w = Math.min(rect.x + rect.width, viewport.width) * scale - x;
-  const h = Math.min(rect.y + rect.height, viewport.height) * scale - y;
-  if (w < 2 || h < 2) return dataUrl;
-  const canvas = new OffscreenCanvas(Math.round(w), Math.round(h));
-  canvas.getContext('2d').drawImage(bmp, x, y, w, h, 0, 0, canvas.width, canvas.height);
-  return blobToDataUrl(await canvas.convertToBlob({ type: 'image/png' }));
-}
-
-async function thumbnail(dataUrl) {
-  const bmp = await loadBitmap(dataUrl);
-  const ratio = Math.min(1, THUMB_WIDTH / bmp.width);
-  const canvas = new OffscreenCanvas(Math.round(bmp.width * ratio), Math.round(bmp.height * ratio));
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  return blobToDataUrl(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 }));
+// Chrome allows about two screenshots per second; wait and retry instead of failing.
+async function captureTab(windowId) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+    } catch (err) {
+      if (attempt >= 3 || !/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(String(err?.message || err))) throw err;
+      await new Promise((r) => setTimeout(r, 550));
+    }
+  }
 }
 
 /* ---------- projects ---------- */
@@ -53,13 +27,16 @@ async function activeProjectId() {
   return boards.find((b) => b.id === (id || lastBoardId))?.id || DEFAULT_BOARD.id;
 }
 
+// A project id from a message: '__new:<name>' creates the project; anything
+// that isn't an existing project falls back to the active one.
 async function resolveBoardId(value) {
-  if (value?.startsWith('__new:')) {
+  if (typeof value === 'string' && value.startsWith('__new:')) {
     const board = await createBoard(value.slice(6));
     await chrome.storage.local.set({ activeProjectId: board.id });
     return board.id;
   }
-  return value || activeProjectId();
+  if (value && (await listBoards()).some((b) => b.id === value)) return value;
+  return activeProjectId();
 }
 
 /* ---------- offscreen document (recording + writing files) ---------- */
@@ -86,6 +63,10 @@ async function offscreen(msg) {
   return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
 }
 
+async function offscreenOpen() {
+  return (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0;
+}
+
 /* ---------- writing files to disk ---------- */
 
 // 'downloads' (default): Downloads/Refboard/<Project>/…   'folder': a folder the user picked.
@@ -98,12 +79,13 @@ async function persistPin(id) {
     if (!pin) return false;
     if ((await storageMode()) === 'folder') return !!(await offscreen({ type: 'syncPin', id }))?.synced;
     const board = await getBoard(pin.boardId);
-    if (pin.downloads && pin.files?.folder && pin.files.folder !== board.folder) await removeDownloads(pin.downloads); // moved project
     const { urls = [] } = (await offscreen({ type: 'blobUrls', id })) || {};
     try {
       const ids = await downloadFiles(urls.map((u) => ({ filename: downloadPath(board.folder, u.rel), url: u.url })));
       const fresh = await getPin(id);
       if (!fresh) return removeDownloads(ids).then(() => false); // deleted meanwhile
+      // Moved to another project or renamed: remove the old copies, now that the new ones exist.
+      if (urls.length) await removeDownloads(Object.fromEntries(Object.entries(fresh.downloads || {}).filter(([name]) => !(name in ids))));
       await savePin({ ...fresh, files: { ...pinPaths(fresh), folder: board.folder }, downloads: ids, synced: true });
       const first = Object.values(ids)[0];
       if (first) await chrome.storage.local.set({ [`lastDownload:${board.id}`]: first, lastDownloadId: first });
@@ -169,9 +151,14 @@ function resetPage() {
   delete window.__refboardAnalyze;
 }
 
+async function injectUi(tabId) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/ui-theme.js'] });
+}
+
 async function startPicker(tabId, mode = 'save') {
   await chrome.scripting.executeScript({ target: { tabId }, func: resetPage });
   await injectAnalyzer(tabId);
+  await injectUi(tabId);
   await chrome.scripting.executeScript({ target: { tabId }, func: (m) => (window.__refboardPickerMode = m), args: [mode] });
   await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/picker.js'] });
 }
@@ -180,12 +167,19 @@ async function savePage(tabId, windowId, fields) {
   // Remove any open picker/panel first so it doesn't end up in the screenshot.
   await chrome.scripting.executeScript({ target: { tabId }, func: resetPage });
   await injectAnalyzer(tabId);
-  const image = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+  const shot = await captureTab(windowId);
   const [{ result: data }] = await chrome.scripting.executeScript({
     target: { tabId },
     func: () => window.__refboardAnalyze.page(),
   });
-  return storePin({ ...data, ...fields, kind: 'page', title: fields.title || data.title, image });
+  // Leave the page's scrollbars out of the screenshot (a strip of up to 30px on
+  // the right or bottom; anything bigger is the page's own layout, not a scrollbar).
+  const { viewport: v, ...rest } = data;
+  const bar = (full, inner) => full - inner > 0 && full - inner <= 30;
+  const width = v && bar(v.width, v.clientWidth) ? v.clientWidth : v?.width;
+  const height = v && bar(v.height, v.clientHeight) ? v.clientHeight : v?.height;
+  const image = v && (width < v.width || height < v.height) ? await crop(shot, { x: 0, y: 0, width, height }, v) : shot;
+  return storePin({ ...rest, ...fields, kind: 'page', title: fields.title || data.title, image });
 }
 
 // Ctrl/Cmd+Shift+S: save the visible screen straight into the active project.
@@ -199,57 +193,61 @@ async function quickScreenshot(tab) {
 
 function pageToast({ text, pinId, sub, folder }) {
   document.querySelectorAll('refboard-toast').forEach((n) => n.remove());
+  const ui = window.__refboardUi || { css: '' };
   const host = document.createElement('refboard-toast');
   host.style.cssText = 'all: initial; position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;';
-  const root = host.attachShadow({ mode: 'open' });
+  // Closed, so the page's own scripts can't read the note or press the buttons.
+  const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `
     <style>
-      * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
-      .t { width: 320px; background: #0a0a0a; color: #fff; border-radius: 12px; padding: 12px 12px 12px 14px; box-shadow: 0 12px 32px rgba(0,0,0,.3); font-size: 13px; }
+      ${ui.css}
+      .t { width: 320px; background: var(--rb-ink); color: #fff; border-radius: var(--rb-r-lg); padding: 12px 12px 12px 14px; box-shadow: var(--rb-shadow); font-size: var(--rb-fs-base); }
       .row { display: flex; align-items: center; gap: 8px; }
       b { flex: 1; font-weight: 600; }
-      small { display: block; color: #a3a3a3; margin-top: 3px; }
-      button { border: 0; background: #2a2a2a; color: #fff; border-radius: 7px; padding: 5px 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
-      button:hover { background: #3a3a3a; }
-      input { width: 100%; margin-top: 10px; border: 1px solid #333; background: #141414; color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none; }
-      input:focus { border-color: #fff; }
+      small { display: block; color: var(--rb-on-ink-2); margin-top: 3px; font-size: var(--rb-fs-sm); }
+      input { margin-top: 10px; }
       .row2 { margin-top: 8px; }
       .row2[hidden] { display: none; }
     </style>
-    <div class="t"><div class="row"><b></b><button data-a="note">Add note</button><button data-a="undo">Undo</button></div><small></small><div class="row2"><button data-a="show">Show in folder</button></div></div>`;
+    <div class="t" role="status" aria-live="polite"><div class="row"><b></b><button class="btn dark" data-a="note">Add note</button><button class="btn dark" data-a="undo">Undo</button></div><small></small><div class="row2"><button class="btn dark" data-a="show">Show in folder</button></div></div>`;
   root.querySelector('b').textContent = text;
   root.querySelector('small').textContent = sub || 'Esc to dismiss';
   root.querySelector('.row2').hidden = !folder;
   root.querySelector('[data-a="show"]').onclick = () => chrome.runtime.sendMessage({ type: 'showInFolder', pinId });
-  if (!pinId) root.querySelectorAll('[data-a="note"], [data-a="undo"]').forEach((b) => b.remove());
   document.documentElement.appendChild(host);
   let timer = setTimeout(() => host.remove(), 6000);
   const keep = () => clearTimeout(timer);
   host.addEventListener('pointerenter', keep);
   for (const t of ['keydown', 'keyup', 'keypress']) host.addEventListener(t, (e) => e.stopPropagation());
-  root.querySelector('[data-a="undo"]').onclick = async () => {
-    keep();
-    await chrome.runtime.sendMessage({ type: 'deletePin', id: pinId });
-    root.querySelector('b').textContent = 'Removed';
-    root.querySelectorAll('button').forEach((b) => b.remove());
-    setTimeout(() => host.remove(), 1000);
-  };
-  root.querySelector('[data-a="note"]').onclick = () => {
-    keep();
-    if (root.querySelector('input')) return;
-    const input = document.createElement('input');
-    input.placeholder = 'What do you want to use from this? Enter to save';
-    root.querySelector('.t').appendChild(input);
-    input.focus();
-    input.onkeydown = async (e) => {
-      if (e.key === 'Escape') host.remove();
-      if (e.key !== 'Enter') return;
-      await chrome.runtime.sendMessage({ type: 'updatePin', id: pinId, patch: { note: input.value.trim() } });
-      root.querySelector('small').textContent = 'Note saved';
-      input.remove();
-      timer = setTimeout(() => host.remove(), 1500);
+  if (pinId) {
+    root.querySelector('[data-a="undo"]').onclick = async () => {
+      keep();
+      await chrome.runtime.sendMessage({ type: 'deletePin', id: pinId });
+      root.querySelector('b').textContent = 'Removed';
+      root.querySelectorAll('button').forEach((b) => b.remove());
+      setTimeout(() => host.remove(), 1000);
     };
-  };
+    root.querySelector('[data-a="note"]').onclick = () => {
+      keep();
+      if (root.querySelector('input')) return;
+      const input = document.createElement('input');
+      input.className = 'input dark';
+      input.placeholder = 'What do you want to use from this? Enter to save';
+      input.setAttribute('aria-label', 'Note');
+      root.querySelector('.t').appendChild(input);
+      input.focus();
+      input.onkeydown = async (e) => {
+        if (e.key === 'Escape') host.remove();
+        if (e.key !== 'Enter') return;
+        await chrome.runtime.sendMessage({ type: 'updatePin', id: pinId, patch: { note: input.value.trim() } });
+        root.querySelector('small').textContent = 'Note saved';
+        input.remove();
+        timer = setTimeout(() => host.remove(), 1500);
+      };
+    };
+  } else {
+    root.querySelectorAll('[data-a="note"], [data-a="undo"]').forEach((b) => b.remove());
+  }
   document.addEventListener('keydown', function esc(e) {
     if (e.key === 'Escape' && !e.composedPath().includes(host)) {
       host.remove();
@@ -259,7 +257,12 @@ function pageToast({ text, pinId, sub, folder }) {
 }
 
 async function toast(tabId, opts) {
-  await chrome.scripting.executeScript({ target: { tabId }, func: pageToast, args: [opts] }).catch(() => {});
+  try {
+    await injectUi(tabId);
+    await chrome.scripting.executeScript({ target: { tabId }, func: pageToast, args: [opts] });
+  } catch {
+    /* tab closed, or a page Chrome doesn't let extensions touch */
+  }
 }
 
 /* ---------- recording ---------- */
@@ -277,6 +280,11 @@ async function toggleRecording(tab) {
   await startPicker(tab.id, 'record');
 }
 
+async function setRecBadge(on) {
+  if (on) await chrome.action.setBadgeBackgroundColor({ color: '#ff3b30' });
+  await chrome.action.setBadgeText({ text: on ? 'REC' : '' });
+}
+
 async function startRecording(msg, tab) {
   if (await getRec()) throw new Error('A recording is already running.');
   const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
@@ -287,48 +295,70 @@ async function startRecording(msg, tab) {
     url: data.url, hostname: data.hostname, pageTitle: data.pageTitle, favicon: data.favicon, description: data.description,
     title: msg.title ? `Motion: ${msg.title}` : `Motion: ${data.hostname}`, site: data.site, analysis: data.analysis, boardId, source: 'shortcut',
   };
+  await injectUi(tab.id);
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/content/motion.js'] });
+  // Nothing is on record, so anything still running in the recorder is a leftover.
+  await offscreen({ type: 'recCancel' }).catch(() => {});
   const res = await offscreen({ type: 'recStart', streamId, rect: msg.rect, viewport: msg.viewport, meta, maxMs: MAX_RECORDING_MS });
   if (!res?.ok) throw new Error(res?.error || 'Could not start recording.');
-  const shortcut = await shortcutFor('record-area');
-  await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: (rect, s) => window.__refboardMotion.start(rect, { shortcut: s }),
-    args: [msg.rect, shortcut],
-  });
-  await chrome.storage.session.set({ rec: { tabId: tab.id, startedAt: Date.now() } });
-  await chrome.action.setBadgeBackgroundColor({ color: '#ff3b30' });
-  await chrome.action.setBadgeText({ text: 'REC' });
+  try {
+    const shortcut = await shortcutFor('record-area');
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (rect, s) => window.__refboardMotion.start(rect, { shortcut: s }),
+      args: [msg.rect, shortcut],
+    });
+    await chrome.storage.session.set({ rec: { tabId: tab.id, startedAt: Date.now() } });
+    await setRecBadge(true);
+  } catch (err) {
+    // Don't leave the recorder running with nothing on record.
+    await offscreen({ type: 'recCancel' }).catch(() => {});
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => window.__refboardMotion?.stop() }).catch(() => {});
+    await chrome.storage.session.remove('rec');
+    await setRecBadge(false);
+    throw err;
+  }
 }
 
+// Saves the running recording. Also called when the recorded tab is closed or
+// the capture ends by itself; then there is no tab to read motion from or to show a toast in.
 let stopping = null;
 function stopRecording() {
   stopping ||= (async () => {
     const rec = await getRec();
-    if (!rec) return;
+    if (!rec && !((await offscreenOpen()) && (await offscreen({ type: 'recActive' }).catch(() => null))?.active)) return;
     await chrome.storage.session.remove('rec');
-    await chrome.action.setBadgeText({ text: '' });
+    await setRecBadge(false);
+    const tabId = rec?.tabId;
     let motion = null;
-    try {
-      [{ result: motion }] = await chrome.scripting.executeScript({ target: { tabId: rec.tabId }, func: () => window.__refboardMotion?.stop() || null });
-    } catch {
-      /* tab closed or navigated away */
+    if (tabId) {
+      try {
+        [{ result: motion }] = await chrome.scripting.executeScript({ target: { tabId }, func: () => window.__refboardMotion?.stop() || null });
+      } catch {
+        /* tab closed or navigated away */
+      }
+      await toast(tabId, { text: 'Saving recording…', sub: 'Picking key frames and measuring motion' });
     }
-    await toast(rec.tabId, { text: 'Saving recording…', sub: 'Picking key frames and measuring motion' });
     const res = await offscreen({ type: 'recStop', motion });
-    if (!res?.ok) return toast(rec.tabId, { text: 'Recording failed', sub: res?.error });
+    if (!res?.ok) return tabId && toast(tabId, { text: 'Recording failed', sub: res?.error });
     const synced = await persistPin(res.id);
     const pin = await getPin(res.id);
     const board = await getBoard(pin?.boardId);
-    await toast(rec.tabId, {
+    if (!tabId) return;
+    await toast(tabId, {
       text: `Recording saved to ${board.name}`,
       pinId: res.id,
       folder: synced,
-      sub: `${res.seconds}s · ${(pin?.frames || []).length} key frames · ${res.effects} effect${res.effects === 1 ? '' : 's'} measured${synced ? ` · ${await whereSaved(board)}` : ''}`,
+      sub: `${res.seconds}s · ${res.frames} key frame${res.frames === 1 ? '' : 's'} · ${res.effects} effect${res.effects === 1 ? '' : 's'} measured${synced ? ` · ${await whereSaved(board)}` : ''}`,
     });
   })().finally(() => (stopping = null));
   return stopping;
 }
+
+// Closing the recorded tab saves what was recorded so far.
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  if ((await getRec())?.tabId === tabId) stopRecording();
+});
 
 /* ---------- messages ---------- */
 
@@ -341,7 +371,7 @@ const handlers = {
     return { ok: true, id: await activeProjectId() };
   },
   async captureRect(msg, sender) {
-    const shot = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'png' });
+    const shot = await captureTab(sender.tab.windowId);
     return { image: await crop(shot, msg.rect, msg.viewport) };
   },
   async savePin(msg) {
@@ -388,7 +418,7 @@ const handlers = {
   },
   async savePage(msg) {
     const pin = await savePage(msg.tabId, msg.windowId, msg.fields);
-    return { ok: true, id: pin.id };
+    return { ok: true, id: pin.id, boardName: (await getBoard(pin.boardId)).name };
   },
   async quickScreenshot(msg) {
     const tab = await chrome.tabs.get(msg.tabId);
@@ -396,8 +426,13 @@ const handlers = {
     return { ok: true };
   },
   async recordRegion(msg, sender) {
-    await startRecording(msg, sender.tab);
-    return { ok: true };
+    try {
+      await startRecording(msg, sender.tab);
+      return { ok: true };
+    } catch (err) {
+      await toast(sender.tab.id, { text: 'Refboard could not start recording', sub: friendlyError(err) });
+      return { ok: false, error: friendlyError(err) };
+    }
   },
   async recStop() {
     await stopRecording();
@@ -466,6 +501,9 @@ function friendlyError(err) {
   }
   if (/activeTab|not been invoked|Extension has not been invoked/i.test(text)) {
     return 'Use the shortcut, the toolbar icon or the right-click menu on this tab first.';
+  }
+  if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(text)) {
+    return 'Too many screenshots at once. Wait a second and try again.';
   }
   return text;
 }

@@ -12,9 +12,37 @@
 
   /* ---------- color helpers ---------- */
 
+  // Chrome reports colors written as oklch(), lab(), color(display-p3 …) and so
+  // on in that same form (all of Tailwind v4 is oklch), so convert those to sRGB
+  // by painting one pixel. (Setting a canvas fillStyle alone doesn't convert them.)
+  const COLOR_FN = /^(oklch|oklab|lab|lch|hwb|color|color-mix)\(/i;
+  const colorCache = new Map();
+  let colorCtx = null;
+  function paintedColor(value) {
+    if (colorCache.has(value)) return colorCache.get(value);
+    let out = null;
+    try {
+      if (CSS.supports('color', value)) {
+        colorCtx ||= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+        colorCtx.clearRect(0, 0, 1, 1);
+        colorCtx.fillStyle = value;
+        colorCtx.fillRect(0, 0, 1, 1);
+        const [r, g, b, a255] = colorCtx.getImageData(0, 0, 1, 1).data;
+        const a = Math.round((a255 / 255) * 100) / 100;
+        out = a < 0.05 ? null : { r, g, b, a };
+      }
+    } catch {
+      /* not a color this browser can paint */
+    }
+    if (colorCache.size > 1000) colorCache.clear();
+    colorCache.set(value, out);
+    return out;
+  }
+
   function parseColor(value) {
-    const m = value && value.match(/rgba?\(([^)]+)\)/);
-    if (!m) return null;
+    const v = String(value || '').trim();
+    const m = v.match(/^rgba?\(([^)]+)\)$/);
+    if (!m) return COLOR_FN.test(v) ? paintedColor(v) : null;
     const [r, g, b, a = 1] = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat);
     if (a < 0.05) return null;
     return { r: Math.round(r), g: Math.round(g), b: Math.round(b), a: Math.round(a * 100) / 100 };
@@ -37,8 +65,44 @@
 
   const colorDistance = (a, b) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b) + Math.abs(a.a - b.a) * 255;
 
-  // "2px solid rgb(1, 57, 0)" → "2px solid #013900"
-  const hexify = (v) => v.replace(/rgba?\([^)]+\)/g, (m) => (parseColor(m) ? toHex(parseColor(m)) : 'transparent'));
+  // "2px solid rgb(1, 57, 0)" → "2px solid #013900" (oklch(), lab() … too)
+  const hexify = (v) => v.replace(/(?:rgba?|oklch|oklab|lab|lch|hwb|color)\([^()]*\)/g, (m) => (parseColor(m) ? toHex(parseColor(m)) : 'transparent'));
+
+  /* ---------- stylesheets ---------- */
+
+  // "&:hover" inside ".btn { … }" → ":is(.btn):hover"
+  function nestSelector(child, parent) {
+    return child
+      .split(/,(?![^(]*\))/)
+      .map((part) => (part.includes('&') ? part.replace(/&/g, `:is(${parent})`) : `:is(${parent}) ${part.trim()}`))
+      .join(', ');
+  }
+
+  // Calls fn(rule, selector) for every rule the page can read: inside @media,
+  // @layer, @supports, @import and CSS nesting, with nested selectors resolved.
+  // Stylesheets served from another domain can't be read (the browser blocks it).
+  function eachRule(fn) {
+    const visit = (rules, depth, parentSel) => {
+      for (const rule of rules || []) {
+        const sel = rule.selectorText ? (parentSel ? nestSelector(rule.selectorText, parentSel) : rule.selectorText) : null;
+        fn(rule, sel);
+        if (depth >= 6) continue;
+        try {
+          if (rule.styleSheet) visit(rule.styleSheet.cssRules, depth + 1, parentSel);
+        } catch {
+          /* cross-origin @import */
+        }
+        if (rule.cssRules?.length && !(rule instanceof CSSKeyframesRule)) visit(rule.cssRules, depth + 1, sel || parentSel);
+      }
+    };
+    for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
+      try {
+        visit(sheet.cssRules, 0, '');
+      } catch {
+        /* cross-origin stylesheet */
+      }
+    }
+  }
 
   /* ---------- small utils ---------- */
 
@@ -114,24 +178,27 @@
       colors.set(key, e);
     };
 
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-      acceptNode(node) {
-        if (SKIP_TAGS.has(node.tagName) || node.tagName === 'REFBOARD-PICKER') return NodeFilter.FILTER_REJECT;
-        if (node.parentElement?.closest('svg') && node.tagName !== 'svg') return NodeFilter.FILTER_REJECT;
-        // Skip display:none subtrees (but walk into display:contents wrappers).
-        if (node.checkVisibility && !node.checkVisibility()) {
-          return getComputedStyle(node).display === 'contents' ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-
-    let el = root;
+    // Depth-first, in page order, also into web components' (open) shadow roots.
+    // SVG internals are skipped, and so are hidden subtrees (but not the
+    // children of display:contents wrappers).
+    const stack = [root];
+    const pushChildren = (node) => {
+      const kids = [...node.children, ...(node.shadowRoot ? node.shadowRoot.children : [])];
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+    };
     let seen = 0;
-    while (el) {
+    while (stack.length) {
       if (seen >= MAX_NODES || (seen % 200 === 0 && performance.now() - started > TIME_BUDGET_MS)) {
         truncated = true;
         break;
+      }
+      const el = stack.pop();
+      if (el !== root) {
+        if (SKIP_TAGS.has(el.tagName) || /^REFBOARD-/.test(el.tagName)) continue;
+        if (el.checkVisibility && !el.checkVisibility()) {
+          if (getComputedStyle(el).display === 'contents') pushChildren(el);
+          continue;
+        }
       }
       seen++;
       const s = getComputedStyle(el);
@@ -204,7 +271,7 @@
           badges.add(JSON.stringify(componentStyles(s, ['background-color', 'color', 'border-radius', 'padding', 'font-size', 'font-weight', 'text-transform'])), 1, { sample: sampleText(el), el });
         }
       }
-      el = walker.nextNode();
+      if (el.tagName.toLowerCase() !== 'svg') pushChildren(el);
     }
 
     return {
@@ -275,21 +342,9 @@
   function stateRuleList() {
     if (stateRuleCache) return stateRuleCache;
     const list = [];
-    const visit = (rules, depth = 0) => {
-      for (const r of rules || []) {
-        if (list.length > 4000) return;
-        if (r.cssRules && !r.selectorText) {
-          if (depth < 3) visit(r.cssRules, depth + 1);
-        } else if (r.selectorText && /:(hover|focus|active)/.test(r.selectorText)) list.push(r);
-      }
-    };
-    for (const sheet of document.styleSheets) {
-      try {
-        visit(sheet.cssRules);
-      } catch {
-        /* cross-origin stylesheet */
-      }
-    }
+    eachRule((rule, sel) => {
+      if (list.length < 4000 && sel && rule.style && /:(hover|focus|active)/.test(sel)) list.push({ selectorText: sel, style: rule.style });
+    });
     stateRuleCache = list;
     setTimeout(() => (stateRuleCache = null), 5000);
     return list;
@@ -520,28 +575,22 @@
 
   /* ---------- stylesheet-level info ---------- */
 
+  // (min-width: 768px), (width >= 48rem), (40rem <= width) …
+  const BREAKPOINT = /(?:(?:min|max)-width\s*:\s*|\bwidth\s*(?:<=|>=|<|>)\s*)([\d.]+)(px|em|rem)|([\d.]+)(px|em|rem)\s*(?:<=|>=|<|>)\s*width\b/g;
+  const ROOT_SELECTOR = /(^|,)\s*(:root|html|body|:host)(?![\w-])/;
+
   function sheetInfo() {
     const names = new Set();
     const breakpoints = new Set();
-    const visit = (rules, depth = 0) => {
-      for (const rule of rules || []) {
-        if (rule.media && rule.cssRules) {
-          for (const m of (rule.conditionText || rule.media.mediaText || '').matchAll(/(min|max)-width:\s*([\d.]+)(px|em|rem)/g)) {
-            breakpoints.add(Math.round(parseFloat(m[2]) * (m[3] === 'px' ? 1 : 16)));
-          }
-          if (depth < 2) visit(rule.cssRules, depth + 1);
-        } else if (rule.style && /^(:root|html|body)\b/.test(rule.selectorText || '') && names.size < 200) {
-          for (const prop of rule.style) if (prop.startsWith('--')) names.add(prop);
+    eachRule((rule) => {
+      if (rule.media) {
+        for (const m of (rule.conditionText || rule.media.mediaText || '').matchAll(BREAKPOINT)) {
+          breakpoints.add(Math.round(parseFloat(m[1] ?? m[3]) * ((m[2] ?? m[4]) === 'px' ? 1 : 16)));
         }
+      } else if (rule.style && ROOT_SELECTOR.test(rule.selectorText || '') && names.size < 200) {
+        for (const prop of rule.style) if (prop.startsWith('--')) names.add(prop);
       }
-    };
-    for (const sheet of document.styleSheets) {
-      try {
-        visit(sheet.cssRules);
-      } catch {
-        /* cross-origin stylesheet */
-      }
-    }
+    });
     const root = getComputedStyle(document.documentElement);
     const vars = {};
     for (const name of [...names].slice(0, 160)) {
@@ -567,19 +616,9 @@
     }
     // @keyframes the site defines (the ones in use first), as real CSS.
     const keyframes = [];
-    const visitKf = (rules, depth = 0) => {
-      for (const rule of rules || []) {
-        if (rule.constructor?.name === 'CSSKeyframesRule') keyframes.push({ name: rule.name, css: rule.cssText.replace(/\s+/g, ' ').slice(0, 1500), used: usedNames.has(rule.name) });
-        else if (rule.cssRules && depth < 2) visitKf(rule.cssRules, depth + 1);
-      }
-    };
-    for (const sheet of document.styleSheets) {
-      try {
-        visitKf(sheet.cssRules);
-      } catch {
-        /* cross-origin stylesheet */
-      }
-    }
+    eachRule((rule) => {
+      if (rule instanceof CSSKeyframesRule && keyframes.length < 60) keyframes.push({ name: rule.name, css: rule.cssText.replace(/\s+/g, ' ').slice(0, 1500), used: usedNames.has(rule.name) });
+    });
     keyframes.sort((a, b) => b.used - a.used);
     return {
       cssVars: vars,
@@ -652,7 +691,9 @@
     const tag = el.tagName.toLowerCase();
     const name = { nav: 'Navigation', header: 'Header', footer: 'Footer', form: 'Form', button: 'Button', aside: 'Sidebar', img: 'Image' }[tag];
     if (name) return text ? `${name}: ${text.slice(0, 40)}` : name;
-    return text.slice(0, 60) || tag;
+    // No text (an image, an illustration, an empty mock-up): name it after its class.
+    const cls = [...el.classList].find((c) => /^[a-zA-Z][\w-]{2,30}$/.test(c));
+    return text.slice(0, 60) || (cls ? `Section .${cls}` : `Section <${tag}>`);
   }
 
   function pageMeta() {
@@ -722,6 +763,8 @@
       return {
         ...pageMeta(),
         title: document.title || location.hostname,
+        // Lets the screenshot leave out the page's scrollbars.
+        viewport: { width: innerWidth, height: innerHeight, clientWidth: document.documentElement.clientWidth, clientHeight: document.documentElement.clientHeight },
         site: system,
         analysis: {
           selector: null,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPrompt, buildDesignMd, consolidate, imageFiles, slug } from '../src/lib/generate.js';
+import { consolidate, slug } from '../src/lib/generate.js';
 import { createZip, crc32 } from '../src/lib/zip.js';
 
 const nav = {
@@ -66,34 +66,9 @@ test('typography comes only from pins tagged Typography', () => {
   assert.ok(t.colors.items.some((c) => c.hex === '#635bff' && c.role === 'accent'));
 });
 
-test('prompt includes notes, screenshot paths, styles and attached DESIGN.md', () => {
-  const out = buildPrompt([nav, page], { project: 'Acme', includeHtml: true, includeDesignMd: true });
-  assert.match(out, /# Design references for Acme/);
-  assert.match(out, /Sticky nav that shrinks into a pill on scroll/);
-  assert.match(out, /refs\/01-linear-app-navigation-linear\.png/);
-  assert.match(out, /backdrop-filter \| `blur\(12px\)`/);
-  assert.match(out, /<nav class="main">/);
-  assert.match(out, /primary #635bff/);
-  assert.match(out, /Do not copy logos/);
-});
-
-test('optional sections can be turned off', () => {
-  const out = buildPrompt([nav, page], { includeHtml: false, includeDesignMd: false });
-  assert.doesNotMatch(out, /<nav class="main">/);
-  assert.doesNotMatch(out, /# Stripe design/);
-});
-
-test('DESIGN.md has tokens, CSS variables and components', () => {
-  const out = buildDesignMd([nav, page], { project: 'Acme', date: '2026-10-20' });
-  assert.match(out, /# Acme — Design System/);
-  assert.match(out, /--color-accent: #/);
-  assert.match(out, /--font-primary: sohne-var, sans-serif;/);
-  assert.match(out, /### Navigation: Linear/);
-});
-
-test('only pins with screenshots produce image files', () => {
-  assert.deepEqual(imageFiles([nav, page]).map((f) => f.name), ['refs/01-linear-app-navigation-linear.png']);
+test('slug makes file-safe names', () => {
   assert.equal(slug('  Hello, World!! '), 'hello-world');
+  assert.equal(slug('日本'), 'ref');
 });
 
 test('zip writer produces a valid archive', () => {
