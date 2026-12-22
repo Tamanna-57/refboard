@@ -1,8 +1,9 @@
 {
   "name": "refboard",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Chrome extension: save website design references (screenshots, sections, recordings) and turn them into DESIGN.md, tokens and a Claude Code skill.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.js",
@@ -15,5 +16,6 @@
   },
   "devDependencies": {
     "playwright": "^1.63.0"
-  }
+  },
+  "author": "Tamanna Arora"
 }
