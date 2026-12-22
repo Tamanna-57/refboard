@@ -1,8 +1,8 @@
 # Refboard — project notes
 
-## Status (v0.5.0)
+## Status (v0.6.0)
 
-The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed except **R1 (LICENSE)**, which needs the owner's decision. Fixing also turned up **B24**, which is fixed too.
+The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed, including R1 (MIT license, © Tamanna Arora). Fixing also turned up **B24**, which is fixed too. v0.6.0 adds sharing projects with a team, as a ZIP or through a Git repo (see the README).
 
 How the fixes were checked:
 
@@ -41,7 +41,7 @@ Not verified: a real tab recording from start to finish (Chrome only allows tab 
 | **B24** | **New:** in Downloads mode, Build saved `SKILL.md` as `SKILL.txt` (Chrome renames files whose type doesn't match the extension) | Fixed: each file gets a matching type (verified live) |
 | A1–A11 | Keyboard access, contrast, focus return, live regions, labels, color-only meaning, tabs, focus outlines, target size, reduced motion, popup landmarks | Fixed (axe: 0 violations) |
 | D1–D9 | Board/Project naming, popup height, Export naming, tokens, shared in-page theme, icons, duplicate CSS, scrollbar in screenshots, copy and native dialogs | Fixed |
-| **R1** | **No LICENSE** | **Open: needs the owner's choice of license and name** |
+| R1 | No LICENSE | Fixed: MIT, © 2026 Tamanna Arora |
 | R2–R7 | Screenshots, README, privacy section, package.json, CI, release ZIP | Fixed (`npm run pack` builds the release ZIP) |
 
 ## Working on this repo
@@ -58,4 +58,5 @@ Not verified: a real tab recording from start to finish (Chrome only allows tab 
 - **Downloads:** `chrome.downloads.removeFile` works on any download in the profile, so always go through `removeDownloads` (it checks the download is ours). Give every file a MIME type that matches its extension (`mimeFor`), or Chrome renames it.
 - **Content scripts** (`src/content/*`) are classic scripts injected with `chrome.scripting`; they can't `import`. Keep `CATEGORIES` in `picker.js` in sync with `src/lib/constants.js`, and inject `ui-theme.js` before anything that draws on a page. Use closed shadow roots for in-page UI.
 - **Generated files:** Build and Export both use `buildProjectFiles` in `project-docs.js`; add a unit test with every change there. YAML values in SKILL.md must stay quoted.
-- **Data from outside** (backups, `refboard.json`) goes through `sanitizePin` before it's stored or shown.
+- **Data from outside** (backups, `refboard.json`, shared ZIPs and folders) goes through `sanitizePin` before it's stored or shown.
+- **Sharing** (`src/lib/share.js`): `refboard.json` is the project's index. Importing adds missing references and never deletes. References that came from a share carry `sharedAt`; only those take the sharer's newer text fields on re-import, so a teammate's own references are never overwritten. In folder mode, `fsstore.js` rewrites a project's `refboard.json` after every write or delete; keep it indented so Git can diff and merge it.

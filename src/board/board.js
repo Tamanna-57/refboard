@@ -3,11 +3,12 @@ import { CATEGORIES } from '../lib/constants.js';
 import { slug, pinPaths } from '../lib/paths.js';
 import { buildSiteDesignMd, siteOf, siteSummary } from '../lib/design-md.js';
 import { createZip, dataUrlToBytes } from '../lib/zip.js';
-import { getRoot, setRoot, folderStatus, requestAccess, writeProjectFiles, readText } from '../lib/fsstore.js';
+import { getRoot, setRoot, folderStatus, requestAccess, writeProjectFiles } from '../lib/fsstore.js';
 import { downloadFiles, downloadPath, mimeFor, ROOT } from '../lib/downloads.js';
 import { buildProjectFiles } from '../lib/project-docs.js';
 import { analyzeMotion } from '../lib/motion.js';
-import { thumbnail } from '../lib/images.js';
+import { readZip } from '../lib/unzip.js';
+import { projectsInZip, projectsInFolder, importProject } from '../lib/share.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -503,70 +504,68 @@ $('#build').onclick = async () => {
   }
 };
 
-// Rebuilds the board from refboard.json + media in the folder (e.g. after Chrome data was cleared).
-$('#restore').onclick = async () => {
-  let root;
-  if (state.mode === 'folder') {
-    if (!(await ensureFolder({ pick: !(await getRoot()) }))) return;
-    root = await getRoot();
-  } else {
-    toast(`Pick your Downloads/${ROOT} folder`);
+/* ---------- Sharing: project ZIPs and project folders ---------- */
+
+// Adds shared projects to the board, then writes their files where this Refboard saves.
+async function importProjects(projects, { inPlace = async () => false } = {}) {
+  if (!projects.length) return toast('No Refboard project there. A shared project has a refboard.json (Export and Build files write one).');
+  const results = [];
+  for (const project of projects) {
     try {
-      root = await window.showDirectoryPicker({ id: 'refboard-restore', mode: 'read', startIn: 'downloads' });
-    } catch {
-      return;
+      results.push(await importProject(project, { inPlace: await inPlace(project) }));
+    } catch (err) {
+      results.push({ error: err.message });
     }
   }
-  let restored = 0;
-  const fileAt = async (dir, rel) => {
-    try {
-      let d = dir;
-      const parts = rel.split('/');
-      const name = parts.pop();
-      for (const p of parts) d = await d.getDirectoryHandle(p);
-      return await (await d.getFileHandle(name)).getFile();
-    } catch {
-      return null;
-    }
-  };
-  const fileUrl = async (dir, rel) => {
-    const file = rel && (await fileAt(dir, rel));
-    if (!file) return null;
-    return new Promise((r) => {
-      const fr = new FileReader();
-      fr.onload = () => r(fr.result);
-      fr.readAsDataURL(file);
-    });
-  };
-  for await (const [name, dir] of root.entries()) {
-    if (dir.kind !== 'directory') continue;
-    let data;
-    try {
-      data = JSON.parse(await readText(dir, 'refboard.json'));
-    } catch {
-      continue; // not a Refboard project folder (or never built)
-    }
-    if (data?.app !== 'refboard' || !data.project?.id || !Array.isArray(data.pins)) continue;
-    const boards = await db.listBoards();
-    if (!boards.some((b) => b.id === data.project.id)) await db.importAll({ app: 'refboard', boards: [{ ...data.project, folder: name }], pins: [] });
-    const known = new Set((await db.listPins()).map((p) => p.id));
-    for (const pin of data.pins) {
-      if (!pin?.id || known.has(pin.id)) continue;
-      // The file may come from someone else: keep only what Refboard itself writes.
-      const f = pin.files || {};
-      const restoredPin = { ...db.sanitizePin(pin), boardId: data.project.id, synced: true, files: { ...f, folder: name } };
-      if (f.screenshot) restoredPin.image = await fileUrl(dir, f.screenshot);
-      if (f.contactSheet) restoredPin.contactSheet = await fileUrl(dir, f.contactSheet);
-      if (f.frames) restoredPin.frames = await Promise.all(f.frames.map(async (rel, i) => ({ t: pin.frameTimes?.[i] ?? 0, image: await fileUrl(dir, rel) })));
-      if (f.video) restoredPin.video = await fileAt(dir, f.video);
-      const preview = restoredPin.image || restoredPin.contactSheet;
-      restoredPin.thumb = preview ? await thumbnail(preview).catch(() => null) : null;
-      await db.savePin(restoredPin);
-      restored++;
-    }
-  }
+  const ok = results.filter((r) => !r.error);
+  if (ok.length === 1) state.board = ok[0].boardId;
   await load();
-  toast(restored ? `Restored ${plural(restored, 'reference')} from the folder` : 'Nothing new to restore (build a project first to create refboard.json)');
+  const pending = state.pins.filter((p) => p.synced !== true).length;
+  if (pending) {
+    toast(`Writing ${plural(pending, 'capture')}…`);
+    await syncPending();
+    await load();
+  }
+  const added = ok.reduce((n, r) => n + r.added, 0);
+  const updated = ok.reduce((n, r) => n + r.updated, 0);
+  const what = [`${added} new`, updated && `${updated} updated`].filter(Boolean).join(', ');
+  const failed = results.find((r) => r.error);
+  if (!ok.length) return toast(`Import failed: ${failed.error}`);
+  toast(`${ok.length === 1 ? `“${ok[0].name}”` : plural(ok.length, 'project')}: ${what}${added + updated ? '' : ' (already up to date)'}${failed ? `. ${failed.error}` : ''}`);
+}
+
+// A project folder from a teammate or a Git repo, a folder of projects, or your own
+// Refboard folder after Chrome data was cleared. Opening it again later (after a
+// git pull) adds new references and the sharer's edits.
+$('#open-folder').onclick = async () => {
+  let dir;
+  try {
+    dir = await window.showDirectoryPicker({ id: 'refboard-open', mode: 'read', startIn: 'documents' });
+  } catch {
+    return; // cancelled
+  }
+  const root = state.mode === 'folder' && state.folder.state === 'granted' ? await getRoot() : null;
+  // A project folder inside the folder Refboard saves to: index it, don't copy it.
+  const inPlace = async (project) => {
+    if (!root || !project.dir) return false;
+    const path = await root.resolve(project.dir).catch(() => null);
+    return path?.length === 1;
+  };
+  toast('Reading the folder…');
+  await importProjects(await projectsInFolder(dir), { inPlace });
+};
+
+$('#import-zip').onclick = () => $('#import-zip-file').click();
+$('#import-zip-file').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    toast('Reading the ZIP…');
+    await importProjects(projectsInZip(await readZip(file)));
+  } catch (err) {
+    toast(`Import failed: ${err.message}`);
+  }
 };
 
 /* ---------- Detail dialog ---------- */
@@ -899,7 +898,7 @@ function openExport(pins) {
     <div class="modal-head">
       <div class="heading">
         <img class="logo" src="../../icons/logo.svg" alt="">
-        <div><h2 id="export-title">Export for Claude Code</h2><p>${plural(pins.length, 'reference')} → the same files as Build, with screenshots and frames, in one ZIP.</p></div>
+        <div><h2 id="export-title">Export or share</h2><p>${plural(pins.length, 'reference')} → one ZIP with the same files as Build, plus screenshots and key frames.</p></div>
       </div>
       <button class="icon-btn close" data-close aria-label="Close" title="Close">${ICONS.close}</button>
     </div>
@@ -928,7 +927,9 @@ function openExport(pins) {
           <button class="btn" data-act="copy">${ICONS.copy} Copy this file</button>
           <button class="btn" data-act="md">${ICONS.download} Download this file</button>
         </div>
-        <p>The ZIP has one folder with <code>SKILL.md</code>, <code>DESIGN.md</code>, <code>PROMPT.md</code>, tokens and the screenshots and key frames. Unzip it into your project and tell Claude Code: <code class="folder-hint"></code>. Or put the folder in <code>.claude/skills/</code> so Claude uses it automatically.</p>
+        <p><b>Claude Code:</b> unzip it into your project and say <code class="folder-hint"></code>, or put the folder in <code>.claude/skills/</code> so Claude uses it automatically.</p>
+        <p><b>Teammates with Refboard:</b> <em>Import project ZIP…</em> on their board adds these references, with your notes, to their Refboard. Exporting again later and re-importing adds what's new.</p>
+        <p class="privacy">The ZIP has the screenshots and the page text Refboard saved. Check them for private information before you share it.</p>
       </div>
     </div>`;
 
@@ -939,10 +940,12 @@ function openExport(pins) {
     includeDesignMd: $('[name=designmd]', dlg).checked,
     includeVideos: $('[name=videos]', dlg).checked,
   });
+  // One project keeps its id, so a teammate who imports it again gets the same project.
   const exportBoard = (o) => {
     const name = o.project || oneBoard?.name || 'References';
-    return { id: oneBoard?.id || 'export', name, folder: slug(name, 40) };
+    return { id: oneBoard?.id || `shared-${slug(name, 40)}`, name, folder: oneBoard?.folder || name, createdAt: oneBoard?.createdAt || Date.now() };
   };
+  const zipFolder = (board) => slug(board.name, 40);
   // File names inside the ZIP come from the pins themselves, not from wherever they were written.
   const exportPins = () => pins.map(({ files, downloads, ...p }) => p);
   const output = $('.output', dlg);
@@ -952,7 +955,7 @@ function openExport(pins) {
     output.value = buildProjectFiles(board, exportPins(), o).find((f) => f.name === tab)?.data || '';
     $('#gen-panel', dlg).setAttribute('aria-labelledby', `gtab-${slug(tab)}`);
     output.setAttribute('aria-label', `Preview of ${tab}`);
-    $('.folder-hint', dlg).textContent = `Read ${board.folder}/SKILL.md and follow it`;
+    $('.folder-hint', dlg).textContent = `Read ${zipFolder(board)}/SKILL.md and follow it`;
   };
 
   dlg.oninput = refresh;
@@ -996,9 +999,9 @@ function openExport(pins) {
           (paths.frames || []).forEach((rel, i) => add(rel, p.frames[i]?.image));
           if (o.includeVideos && paths.video && p.video) files.push({ name: paths.video, data: new Uint8Array(await p.video.arrayBuffer()) });
         }
-        const zip = createZip(files.map((f) => ({ ...f, name: `${board.folder}/${f.name}` })));
-        download(`${board.folder}.zip`, new Blob([zip], { type: 'application/zip' }));
-        toast(`Exported ${plural(pins.length, 'reference')} as ${board.folder}.zip`);
+        const zip = createZip(files.map((f) => ({ ...f, name: `${zipFolder(board)}/${f.name}` })));
+        download(`${zipFolder(board)}.zip`, new Blob([zip], { type: 'application/zip' }));
+        toast(`Exported ${plural(pins.length, 'reference')} as ${zipFolder(board)}.zip`);
       } catch (err) {
         toast(`Export failed: ${err.message}`);
       } finally {

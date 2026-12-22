@@ -107,7 +107,33 @@ try {
   const skill = await board.$eval('#generator .output', (t) => t.value);
   const description = skill.match(/^description: (.*)$/m)?.[1] || '';
   check(description.startsWith('"') && JSON.parse(description).includes('Client: Acme #2'), 'SKILL.md description is quoted', description);
+
+  // Share: the exported ZIP brings the references back on another board.
+  const zip = await board.evaluate(() => new Promise((resolve) => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = (blob) => {
+      if (blob.type === 'application/zip') blob.arrayBuffer().then((b) => resolve([...new Uint8Array(b)]));
+      return original(blob);
+    };
+    document.querySelector('#generator [data-act=zip]').click();
+  }));
   await board.keyboard.press('Escape');
+  const zipPath = path.join(tmp, 'shared.zip');
+  fs.writeFileSync(zipPath, Buffer.from(zip));
+  await board.evaluate(async () => {
+    const db = await import('../lib/db.js');
+    for (const p of await db.listPins()) await db.deletePin(p.id);
+  });
+  await board.reload();
+  await board.evaluate(() => (document.querySelector('#toast span').textContent = ''));
+  await board.setInputFiles('#import-zip-file', zipPath);
+  await board.waitForFunction(() => /new|failed|No Refboard/.test(document.querySelector('#toast span').textContent) && !/Writing|Reading/.test(document.querySelector('#toast span').textContent), null, { timeout: 30000 });
+  const back = await board.evaluate(async () => {
+    const db = await import('../lib/db.js');
+    const pins = await db.listPins();
+    return { n: pins.length, images: (await Promise.all(pins.map((p) => db.getPinFull(p.id)))).filter((p) => p.image).length };
+  });
+  check(back.n === 3 && back.images === 3, 'a shared project ZIP imports with its screenshots', `${await board.$eval('#toast span', (s) => s.textContent)} ${JSON.stringify(back)}`);
 
   // The popup fits in Chrome's 600px popup.
   const popup = await ctx.newPage();

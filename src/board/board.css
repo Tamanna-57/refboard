@@ -252,6 +252,8 @@ pre { background: var(--surface); border: 1px solid var(--border); padding: 12px
 .use-row .btn { padding: 12px 14px; font-size: var(--fs-md); border-radius: var(--r-md); }
 .use p { margin: 12px 0 0; font-size: var(--fs-sm); color: var(--text-3); }
 .use p code { font-family: var(--mono); color: var(--text-2); }
+.use p b { color: var(--text-2); font-weight: 600; }
+.use p.privacy { color: var(--warning-text); }
 
 .toast {
   position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--surface);

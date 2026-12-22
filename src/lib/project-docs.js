@@ -592,7 +592,8 @@ function tailwindThemeCss(tokens, pins, mt) {
 // Download ids only mean something in this Chrome profile, so they stay out.
 export function buildRestoreJson(board, pins, opts = {}) {
   const lite = pins.map(({ image, thumb, video, frames, contactSheet, downloads, ...p }) => ({ ...p, files: filesOf({ image, video, frames, contactSheet, ...p }), frameTimes: (frames || []).map((f) => f.t) }));
-  return JSON.stringify({ app: 'refboard', version: 3, generatedAt: new Date(opts.date || Date.now()).toISOString(), project: board, pins: lite }) + '\n';
+  // Indented, so a project kept in Git gets readable diffs and fewer merge conflicts.
+  return JSON.stringify({ app: 'refboard', version: 3, generatedAt: new Date(opts.date || Date.now()).toISOString(), project: board, pins: lite }, null, 2) + '\n';
 }
 
 // Everything Build writes (text files; media is written when captured).

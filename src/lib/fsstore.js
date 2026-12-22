@@ -5,7 +5,7 @@
 //
 // Works in any window context of the extension (board page, offscreen document).
 
-import { getSetting, setSetting, getPinFull, savePin, getBoard } from './db.js';
+import { getSetting, setSetting, getPinFull, savePin, getBoard, listBoards, listPins } from './db.js';
 import { pinPaths, pathEntries } from './paths.js';
 import { toBlob } from './images.js';
 
@@ -119,6 +119,7 @@ export async function syncPin(id) {
   }
   const { image, video, contactSheet, frames, ...light } = pin;
   await savePin({ ...light, frames: frames.map(({ image: _, ...f }) => f), files: { ...paths, folder: board.folder }, synced: true });
+  await writeIndex(root, [board.folder, old?.folder]);
   return true;
 }
 
@@ -126,6 +127,22 @@ export async function removePinFiles(pin) {
   const root = await writableRoot();
   if (!root || !pin.files?.folder) return;
   await removeEntries(root, pin.files.folder, pathEntries(pin.files));
+  await writeIndex(root, [pin.files.folder]);
+}
+
+// Keeps each project's refboard.json current, so a folder that is shared (for
+// example committed to Git) always lists every capture in it. Build files
+// writes the same file, along with DESIGN.md and the rest.
+async function writeIndex(root, folders) {
+  const { buildRestoreJson } = await import('./project-docs.js');
+  const boards = await listBoards();
+  const pins = await listPins();
+  for (const folder of new Set(folders.filter(Boolean))) {
+    const board = boards.find((b) => b.folder === folder);
+    if (!board) continue;
+    const own = pins.filter((p) => p.boardId === board.id && p.synced === true).sort((a, b) => a.createdAt - b.createdAt);
+    await writeFile(await projectDir(root, board), 'refboard.json', buildRestoreJson(board, own));
+  }
 }
 
 // Writes a set of generated files ({ name, data }) into a project folder.

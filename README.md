@@ -65,10 +65,10 @@ Refboard/
     frames/<recording>/         ← key frames + contact-sheet.jpg (numbered, with timestamps)
     sites/<site>.DESIGN.md      ← the full measured system of each source site
     attached/                   ← DESIGN.md files you attached from other tools
-    refboard.json               ← lets the board be restored from the folder
+    refboard.json               ← every reference in the project: used to share it or restore it
 ```
 
-Screenshots, recordings and frames are written as you capture. The Markdown and token files are written when you click **Build files** on the project.
+Screenshots, recordings and frames are written as you capture. The Markdown and token files are written when you click **Build files** on the project. In a folder you chose, `refboard.json` is also kept up to date after every capture.
 
 ## Using it with Claude Code
 
@@ -77,6 +77,22 @@ Point Claude at the project folder: *"Read Fieldnote study/SKILL.md and follow i
 To share references without the folder, select some (or none, for all) and click **Export**. You get the same files as **Build files**, plus screenshots and key frames (and optionally videos), in one ZIP.
 
 ![Export for Claude Code: a preview of DESIGN.md with options for site systems, HTML, attached files and videos](docs/screenshots/export.png)
+
+## Share with your team
+
+Like sharing a Pinterest board, but nothing is uploaded anywhere: a project travels as files.
+
+**As a ZIP.** Open the project, click **Export → Download ZIP** and send the file. Your teammate clicks **Import project ZIP…** on their board and gets the project with your screenshots, notes and tags. When you add more, export again; importing it again adds what's new and your edits to notes.
+
+**Through Git.** Keep the project in your repo, so it's versioned and Claude Code reads it from the same place:
+
+1. On the board, click **Use a different folder…** and pick a folder in your repo, for example `my-app/design`. Every project is saved to `my-app/design/<Project>/`, with `refboard.json` kept up to date. Click **Build files** to refresh `DESIGN.md` and the tokens.
+2. Commit and push `design/`.
+3. Your teammate pulls, then clicks **Open project folder…** and picks `design` (or one project folder inside it). They get every reference. After the next `git pull`, opening it again adds new references and your note edits.
+
+If your teammate's Refboard also saves into the repo's `design` folder, opening it doesn't copy anything: the board simply reads what's already there, and their captures land in the repo too. Imports never delete anything and never change references the teammate made themselves.
+
+Recordings make large files (about 90 MB per minute). If that's too much for your repo, add `design/*/recordings/` to `.gitignore`: the contact sheets and key frames are what Claude reads.
 
 ## What Refboard measures
 
@@ -110,8 +126,9 @@ Claude can't watch video files. So for every recording Refboard also saves **key
 | Fix a mistake | **Undo** right after saving; on the board, the trash button on a card, the trash in an open reference, or **Select** several → **Delete**. Deleting also removes the files, and **Undo** brings them back. |
 | Build | Open a project → **Build files**. |
 | Export | Select references (or none, for all) → **Export** → **Download ZIP**. |
+| Share | **Export** a project as a ZIP; **Import project ZIP…** or **Open project folder…** to add a teammate's (see [Share with your team](#share-with-your-team)). |
 | Back up | **Export backup** saves everything except videos to one JSON file. **Import backup** adds what's missing and leaves existing references as they are. |
-| Restore | Chrome data cleared? **Restore from folder** rebuilds the board from each project's `refboard.json` and media. |
+| Restore | Chrome data cleared? **Open project folder…** and pick your Refboard folder: the board is rebuilt from each project's `refboard.json` and media. |
 
 ## Privacy and permissions
 
@@ -125,7 +142,7 @@ Everything stays on your computer. Refboard has no server, no account and no ana
 | `storage`, `unlimitedStorage` | Keep your references and settings in Chrome, including videos, which can be large. |
 | `contextMenus` | The right-click menu. |
 
-**Careful with logged-in pages:** a capture of your email, a dashboard or an admin screen contains what was on screen, and its saved HTML and text samples do too. Check a project before you commit its folder to a public repository.
+**Careful with logged-in pages:** a capture of your email, a dashboard or an admin screen contains what was on screen, and its saved HTML and text samples do too. Check a project before you share it or commit its folder to a public repository. Imported projects are checked too: only Refboard's own kinds of files and links are accepted from a shared ZIP or folder.
 
 ## Limits
 
@@ -160,6 +177,8 @@ src/lib/project-docs.js  DESIGN.md, SKILL.md, PROMPT.md, references.md, tokens (
 src/lib/design-md.js     per-site DESIGN.md (pure functions)
 src/lib/generate.js      merges many references into one set of tokens (pure functions)
 src/lib/zip.js           a small ZIP writer
+src/lib/unzip.js         reads ZIPs (stored or deflate) for Import project ZIP
+src/lib/share.js         finds and imports shared projects (ZIP or folder)
 src/lib/theme.css        design tokens and base controls for the board and popup
 test/                    unit tests (Node 20+): npm test
 test/e2e/                browser smoke test: loads the extension in Chromium
@@ -185,6 +204,11 @@ npm run pack
 - [x] Save pages and sections with notes, tags and projects; section picker; full design-system extraction
 - [x] Project folders on disk, keyboard shortcuts, area screen recording with motion analysis
 - [x] DESIGN.md, SKILL.md and tokens (CSS, DTCG JSON, Tailwind v3 and v4) per project
+- [x] Share projects with a team as a ZIP or through a Git repo
 - [ ] Full-page (scrolling) screenshots
 - [ ] Optional AI pass (Claude API, your own key) to turn rough notes into a polished brief
 - [ ] MCP server so Claude Code can read projects directly
+
+## License
+
+[MIT](LICENSE) © 2026 Tamanna Arora
