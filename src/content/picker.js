@@ -28,12 +28,12 @@
       .overlay { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: transparent; }
       /* The box glides between targets; everything outside it is dimmed. */
       .box { position: fixed; top: 0; left: 0; border: 2px solid #fff; border-radius: 6px; pointer-events: none; display: none;
-             box-shadow: 0 0 0 1.5px #0a0a0a, 0 0 0 100vmax rgba(10, 10, 10, 0.32);
+             box-shadow: 0 0 0 2px var(--rb-accent), 0 0 0 100vmax rgba(23, 16, 31, 0.4);
              will-change: transform, width, height;
              transition: transform 160ms cubic-bezier(.2, .8, .2, 1), width 160ms cubic-bezier(.2, .8, .2, 1),
                          height 160ms cubic-bezier(.2, .8, .2, 1), border-radius 160ms ease, opacity 120ms ease; }
       .box.instant, .box.drawing { transition: none; }
-      :host(.record) .box { border-color: var(--rb-rec); box-shadow: 0 0 0 1.5px var(--rb-rec), 0 0 0 100vmax rgba(10, 10, 10, 0.32); }
+      :host(.record) .box { border-color: var(--rb-rec); box-shadow: 0 0 0 1.5px var(--rb-rec), 0 0 0 100vmax rgba(23, 16, 31, 0.4); }
       :host(.record) .label { background: var(--rb-rec); }
       .box.drawing { border-style: dashed; }
       .label { position: fixed; top: 0; left: 0; display: none; align-items: center; gap: 6px; pointer-events: none; white-space: nowrap;
@@ -250,6 +250,7 @@
   }
 
   function onPointerMove(e) {
+    if (!picking) return; // the overlay stays up while a capture is measured
     lastPoint = { x: e.clientX, y: e.clientY };
     if (drag) {
       if (!drag.drawing && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > DRAG_THRESHOLD) drag.drawing = true;
@@ -263,6 +264,7 @@
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
+      if (!picking) return;
       if (lockedAt && Math.hypot(lastPoint.x - lockedAt.x, lastPoint.y - lockedAt.y) < 24) return;
       lockedAt = null;
       const hit = elementAt(lastPoint.x, lastPoint.y);
@@ -275,7 +277,7 @@
   }
 
   function onPointerDown(e) {
-    if (e.button !== 0) return;
+    if (!picking || e.button !== 0) return;
     e.preventDefault();
     overlay.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, drawing: false };
@@ -364,15 +366,24 @@
   // Screenshot first (so it shows exactly what was selected), then measure.
   async function capture(r, measure) {
     stopPicking(); // hide our UI so it is not in the screenshot
-    await nextFrame();
-    const shot = await send({
-      type: 'captureRect',
-      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-      viewport: { width: innerWidth, height: innerHeight },
-    });
+    // Keep the (invisible) overlay under the cursor until we're done. Without it the
+    // page sees a hover, and we'd save colors from halfway through a transition.
+    overlay.hidden = false;
+    let shot, data;
+    try {
+      await nextFrame();
+      shot = await send({
+        type: 'captureRect',
+        rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+        viewport: { width: innerWidth, height: innerHeight },
+      });
+      if (shot?.image) data = measure();
+    } finally {
+      overlay.hidden = true;
+    }
     if (shot === null) return; // extension was reloaded; notice already shown
-    if (!shot?.image) return showNotice(`The screenshot didn't work: ${shot?.error || 'unknown error'}`, { repick: true });
-    showPanel(measure(), shot);
+    if (!data) return showNotice(`The screenshot didn't work: ${shot?.error || 'unknown error'}`, { repick: true });
+    showPanel(data, shot);
   }
 
   // Record mode: hand the chosen area to the background worker and get out of the way.

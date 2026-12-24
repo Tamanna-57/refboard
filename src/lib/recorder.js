@@ -102,7 +102,7 @@ export async function contactSheet(frames) {
     const label = `${i + 1} · ${(frames[i].t / 1000).toFixed(1)}s`;
     ctx.font = '600 15px system-ui, sans-serif';
     const w = ctx.measureText(label).width + 16;
-    ctx.fillStyle = 'rgba(10,10,10,.85)';
+    ctx.fillStyle = 'rgba(23,16,31,.85)';
     ctx.beginPath();
     ctx.roundRect(x + 8, y + 8, w, 24, 12);
     ctx.fill();
