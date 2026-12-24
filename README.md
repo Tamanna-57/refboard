@@ -4,7 +4,7 @@
 
 Refboard is a Chrome extension for collecting design references while you browse. Press a shortcut to save a screenshot, pick a section, or screen-record an animation. Refboard keeps the picture, your note on what you want from it, and the exact design values it measured on the live page. **Build** then writes a project folder with `DESIGN.md`, design tokens and a Claude Code skill (`SKILL.md`), so Claude can build your UI from real values instead of guessing from a screenshot.
 
-![Refboard in 14 seconds: pick a section of a website, add a note, see the design system and motion Refboard measured, then build a folder for Claude Code](docs/demo.gif)
+![Refboard in 15 seconds: pick a section of a website, add a note, see the design system and motion Refboard measured, then build a folder for Claude Code](docs/demo.gif)
 
 ## Why not just paste a screenshot into Claude?
 
