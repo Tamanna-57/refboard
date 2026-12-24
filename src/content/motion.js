@@ -108,6 +108,7 @@
       }
     }
     s.cursor = (s.lastIndex + 1) % Math.max(1, n);
+    s.sceneTracker?.sample(t);
   }
 
   function onEvent(e) {
@@ -209,6 +210,13 @@
         const target = a.effect?.target;
         if (target && !target.closest?.('refboard-picker, refboard-rec')) state.animations.push({ ...animationInfo(a, state.t0), seenAt: 0, alreadyRunning: true });
       }
+      // Pinned, scroll-driven sections and what clicks open (src/content/scenes.js).
+      const live = window.__refboardScenes?.findLive();
+      if (live) {
+        state.sceneTracker = window.__refboardScenes.tracker(live.scenes);
+        state.timelines = live.timelines;
+        state.clicks = window.__refboardScenes.watchClicks();
+      }
       state.timer = setInterval(sample, SAMPLE_MS);
       for (const type of ['scroll', 'mouseover', 'click']) window.addEventListener(type, onEvent, { capture: true, passive: true });
       state.stopIndicator = indicator(box, () => chrome.runtime.sendMessage({ type: 'recStop' }), shortcut);
@@ -252,6 +260,7 @@
         }
       }
       return {
+        startedAt: s.startedAt,
         duration: Math.round(performance.now() - s.t0),
         rect: s.rect,
         viewport: s.viewport,
@@ -260,6 +269,9 @@
         changes: changes.slice(0, 300),
         events: s.events,
         scroll: s.scroll.filter((_, i) => i % 3 === 0),
+        scenes: s.sceneTracker?.result() || [],
+        timelines: s.timelines || [],
+        reveals: s.clicks?.stop() || [],
       };
     },
 

@@ -271,6 +271,9 @@ export async function createBoard(name) {
 export const renameBoard = (board, name) =>
   tx('boards', 'readwrite', (s) => s.put({ ...board, name: name.trim() || board.name }));
 
+// Other project settings, such as ownTokens (the project's own tokens.css, pasted in).
+export const updateBoard = (board, patch) => tx('boards', 'readwrite', (s) => s.put({ ...board, ...patch }));
+
 // Deleting a board moves its pins to the Inbox rather than deleting them.
 // Returns the moved pin ids, so the caller can move their files too.
 export async function deleteBoard(id) {
@@ -304,7 +307,8 @@ export function sanitizePin(pin) {
   p.url = safeHttp(p.url);
   p.favicon = safeHttp(p.favicon);
   for (const k of ['image', 'thumb', 'contactSheet']) if (k in p) p[k] = safeImage(p[k]);
-  if (Array.isArray(p.frames)) p.frames = p.frames.map((f) => ({ t: Number(f?.t) || 0, ...('image' in (f || {}) ? { image: safeImage(f.image) } : {}) }));
+  if (Array.isArray(p.frames)) p.frames = p.frames.map((f) => ({ t: Number(f?.t) || 0, ...(typeof f?.label === 'string' ? { label: f.label.slice(0, 80) } : {}), ...('image' in (f || {}) ? { image: safeImage(f.image) } : {}) }));
+  for (const k of ['note', 'ignore', 'useFor']) if (k in p) p[k] = String(p[k] ?? '').slice(0, 4000);
   if (!(p.video instanceof Blob)) delete p.video;
   p.categories = Array.isArray(p.categories) ? p.categories.map(String) : [];
   p.tags = Array.isArray(p.tags) ? p.tags.map(String) : [];

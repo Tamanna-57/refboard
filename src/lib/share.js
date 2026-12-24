@@ -65,7 +65,7 @@ export async function projectsInFolder(dir) {
   return found.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-const TEXT_FIELDS = ['title', 'note', 'tags', 'categories', 'designMd'];
+const TEXT_FIELDS = ['title', 'note', 'ignore', 'useFor', 'tags', 'categories', 'designMd'];
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 // Imports one project. inPlace: the files are already where Refboard keeps them

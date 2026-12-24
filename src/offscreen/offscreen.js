@@ -43,7 +43,10 @@ const handlers = {
     if (!session) throw new Error('No recording is running.');
     const { recording, meta, rect } = session;
     session = null;
-    const result = await recording.stop();
+    // Clicks were timed in the page, from when its motion sampler started.
+    const offset = motion?.startedAt ? motion.startedAt - recording.startedAt : 0;
+    const clicks = (motion?.events || []).filter((e) => e.type === 'click').map((e) => ({ t: e.t + offset, text: e.text }));
+    const result = await recording.stop({ clicks });
     const analysis = analyzeMotion(motion);
     const pin = {
       id: uid(),

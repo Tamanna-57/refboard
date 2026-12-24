@@ -11,8 +11,9 @@ Refboard is a Chrome extension for collecting design references while you browse
 A screenshot shows a "blue-ish pill button". Refboard records `#22864a`, a radius of `999px`, `padding: 13px 22px`, its hover state and its 200ms transition. On top of that it saves:
 
 - **Exact values, not guesses.** Colors with roles, type scale, spacing grid, radii, shadows, breakpoints, and components with their `:hover`/`:focus` states, read from the page's own CSS.
-- **Your intent.** A note on each reference ("the way the nav shrinks on scroll") tells Claude what to take and what to ignore.
-- **Motion Claude can't watch.** For recordings, key frames, a contact sheet and measured motion: durations, easing and stagger, worked out from the browser's own animation data.
+- **Your intent.** Three short fields on each reference tell Claude what to **take** ("projects changing as I scroll"), what to **ignore** ("their colors and dark theme") and what to **use it for** ("my Work section").
+- **How the page behaves, not just how it looks.** A pinned, scroll-driven section comes out as *"pinned section, scroll-driven; 6300px of scroll, 10 slides, about 600px each; one slide at a time, with progress dashes; "Open" raises a detail sheet"*, ready to build from.
+- **Motion Claude can't watch.** For recordings, key frames, a contact sheet and measured motion: durations, easing and stagger, worked out from the browser's own animation data, plus frames from before, during and after each click.
 - **Pages an agent can't reach.** You capture from your own browser, so logged-in app screens and effects that need scrolling or hovering work too.
 - **A library, not one-offs.** References build up over weeks, organized by project, and everything is a plain file on your computer.
 
@@ -32,7 +33,7 @@ Requires Chrome 116 or newer. There's no build step and nothing to install: it's
 | Shortcut | What it does |
 |---|---|
 | <kbd>Ctrl+Shift+S</kbd> (<kbd>⌘+Shift+S</kbd>) | **Screenshot:** saves the visible page into the active project, with the site's measured design system. A small message on the page lets you **Add note** or **Undo**. |
-| <kbd>Ctrl+Shift+Y</kbd> (<kbd>⌘+Shift+Y</kbd>) | **Pick a section:** click an element or drag a box, then add a note, focus tags and the project. <kbd>↑</kbd>/<kbd>↓</kbd> grow or shrink the selection, <kbd>Enter</kbd> picks, <kbd>Esc</kbd> cancels. |
+| <kbd>Ctrl+Shift+Y</kbd> (<kbd>⌘+Shift+Y</kbd>) | **Pick a section:** click an element or drag a box, then fill in **Take**, **Ignore** and **Use it for**, focus tags and the project. If your words are about motion (or you tag it Animation), the panel offers **Record this area**: it saves the section and starts recording the same area. <kbd>↑</kbd>/<kbd>↓</kbd> grow or shrink the selection, <kbd>Enter</kbd> picks, <kbd>Esc</kbd> cancels. |
 | <kbd>Ctrl+Shift+E</kbd> (<kbd>⌘+Shift+E</kbd>) | **Record an area:** draw a box (or click an element) and recording starts. Press the shortcut again, or **Stop**, to finish (60 seconds at most). Closing the tab also stops and saves the recording. |
 | Toolbar icon | Switch the active project, run any of the above, or save the whole page with a note. |
 | Right-click menu | The same actions, even without shortcuts. |
@@ -53,9 +54,9 @@ Create projects with **+ New project** on the board (or in the popup). The **act
 ```
 Refboard/
   Fieldnote study/              ← one folder per project
-    SKILL.md                    ← Claude Code skill: what's here and how to use it
+    SKILL.md                    ← Claude Code skill: a 10-line summary, then what's here
     DESIGN.md                   ← the design system (written by Build files)
-    PROMPT.md                   ← a kickoff brief with your notes
+    PROMPT.md                   ← the short brief: goal, take, ignore, behaviour, picture to open first
     references.md               ← every capture, its note and its files
     tokens.css                  ← CSS variables for every token
     tokens.json                 ← the same tokens in W3C Design Tokens (DTCG) format
@@ -63,7 +64,8 @@ Refboard/
     screenshots/                ← written the moment you capture
     recordings/                 ← .mp4 or .webm
     frames/<recording>/         ← key frames + contact-sheet.jpg (numbered, with timestamps)
-    sites/<site>.DESIGN.md      ← the full measured system of each source site
+    tokens.diff.md              ← same / new / conflicting, if you pasted your project's tokens
+    sites/<site>.DESIGN.md      ← the full measured system of each site (when there's more than one)
     attached/                   ← DESIGN.md files you attached from other tools
     refboard.json               ← every reference in the project: used to share it or restore it
 ```
@@ -73,6 +75,8 @@ Screenshots, recordings and frames are written as you capture. The Markdown and 
 ## Using it with Claude Code
 
 Point Claude at the project folder: *"Read Fieldnote study/SKILL.md and follow it."* Or copy the folder into your repo's `.claude/skills/` and Claude loads it automatically whenever it works on UI.
+
+Both `SKILL.md` and `PROMPT.md` start with the same short summary: the goal, what to take, what to ignore, the scroll behaviour, which picture to open first, the theme, and how the tokens compare with yours. The values themselves are only in `DESIGN.md` and the token files, so Claude reads each number once.
 
 To share references without the folder, select some (or none, for all) and click **Export**. You get the same files as **Build files**, plus screenshots and key frames (and optionally videos), in one ZIP.
 
@@ -98,7 +102,9 @@ Recordings make large files (about 90 MB per minute). If that's too much for you
 
 Every saved reference stores two layers: **this section** (what you picked) and **the whole site's design system**. Open a reference and its **Design system** tab shows the site's system; its **DESIGN.md** tab has it ready to copy.
 
-- **Colors with roles:** Primary, Accent, Background, Surface, Text Primary / Secondary / Light, Border. Near-duplicates are merged and each color gets a token name. Modern color formats (`oklch()`, `lab()`, `color()`) are converted to hex.
+- **Colors with roles:** Primary, Accent, Content, Background, Surface, Text Primary / Secondary / Light, Border. The Primary is the color used most on **buttons, links and active states**, not the one covering the most area; a big one-off block (a blue feature card) is labelled a **content color**. Near-duplicates are merged and each color gets a token name. Modern color formats (`oklch()`, `lab()`, `color()`) are converted to hex.
+- **Theme:** whether the page was light or dark when you captured it, whether the site also has the other theme (system setting, a `data-theme` attribute, a toggle, a remembered choice), and the variables of both themes.
+- **Scroll behaviour:** sections that stay pinned while you scroll (`position: sticky`, GSAP ScrollTrigger pins), with their scroll length, number of slides, distance per slide, whether one slide shows at a time and any progress dashes, dots or counter; CSS scroll-driven animations; and, in recordings, what a click opens (a sheet, drawer or modal) and how it comes in.
 - **Typography:** each font family, what it's used for (display / body / UI) and its share of the text; a named size scale (`text-xs` … `text-5xl`); weights and line heights; real h1–h4, paragraph, link and button styles.
 - **Spacing:** the values in use, and the base unit (4px or 8px grid) when the site follows one.
 - **Radius, elevation and motion:** radii, shadow levels, durations, easing, keyframe animations.
@@ -106,6 +112,8 @@ Every saved reference stores two layers: **this section** (what you picked) and 
 - **Components:** button variants, inputs, cards, badges and links, with exact styles, live previews, and their `:hover` / `:focus` / `:active` states and transitions.
 - **CSS variables** the site defines, including those inside `@layer`.
 - **Guidance for AI agents:** contrast-checked color pairings and rules such as "keep spacing on a 4px grid" or "buttons are pill-shaped".
+
+Every value says how far to trust it: **measured** values were read from the live page; color roles, token names, the spacing base unit and motion triggers are **guessed** by Refboard.
 
 ![A reference's Design system tab: colors with token names and roles, then typography](docs/screenshots/design-system.png)
 
@@ -115,7 +123,9 @@ When references disagree, focus tags pick the winner: typography tokens come fro
 
 ### Recordings come with frames and motion data
 
-Claude can't watch video files. So for every recording Refboard also saves **key frames** (where something visibly changed), a **contact sheet** that shows them in one image, numbered with timestamps, and **measured motion**: the browser's own animation data (CSS animations and transitions with their keyframes, duration and easing), how elements in the area moved and faded over time (this catches JavaScript-driven effects too), and what you did (scroll, hover, click). That becomes effects such as *"3 cards move up 40px and fade in when they scroll into view, 600ms cubic-bezier(0.2, 0.8, 0.2, 1), staggered ~120ms"*, each with a CSS starting point, in `DESIGN.md` §7.
+Claude can't watch video files. So for every recording Refboard also saves **key frames** (where something visibly changed), a **contact sheet** that shows them in one image, numbered with timestamps, and **measured motion**: the browser's own animation data (CSS animations and transitions with their keyframes, duration and easing), how elements in the area moved and faded over time (this catches JavaScript-driven effects too), and what you did (scroll, hover, click). That becomes effects such as *"3 cards move up 40px and fade in when they scroll into view, 600ms cubic-bezier(0.2, 0.8, 0.2, 1), staggered ~120ms"*, each with a CSS starting point, in `DESIGN.md` §7. Clicks while recording keep three labelled frames (before, during, after), and a pinned section is measured as you scroll through it.
+
+If a reference is about motion but its site has no recording, **Build files** and **Export** say so before they write anything: Claude can't see movement in a screenshot.
 
 ## On the board
 
@@ -127,6 +137,8 @@ Claude can't watch video files. So for every recording Refboard also saves **key
 | Edit a reference | Click a card (or Tab to it and press Enter): edit the note and tags, move it to another project (its files move too), see the section styles, the site's design system and its DESIGN.md. Recordings have **Motion** and **Frames** tabs. |
 | Fix a mistake | **Undo** right after saving; on the board, the trash button on a card, the trash in an open reference, or **Select** several → **Delete**. Deleting also removes the files, and **Undo** brings them back. |
 | Build | Open a project → **Build files**. |
+| Compare with your tokens | Open a project → **Your tokens** → paste your `tokens.css`. Build and Export then add `tokens.diff.md`: which reference tokens you already have (**same**), which to add (**new**) and which disagree with yours (**conflicts**). |
+| Phone views | Tick **Save a phone view too** (bottom of the sidebar). Every page or section you save then also gets a 390px-wide screenshot, measured at that width, as a linked reference. |
 | Export | Select references (or none, for all) → **Export** → **Download ZIP**. |
 | Share | **Export** a project as a ZIP; **Import project ZIP…** or **Open project folder…** to add a teammate's (see [Share with your team](#share-with-your-team)). |
 | Back up | **Export backup** saves everything except videos to one JSON file. **Import backup** adds what's missing and leaves existing references as they are. |
@@ -143,6 +155,7 @@ Everything stays on your computer. Refboard has no server, no account and no ana
 | `downloads`, `downloads.ui` | Write captures into Downloads/Refboard, and hide Chrome's download bubble while it does. |
 | `storage`, `unlimitedStorage` | Keep your references and settings in Chrome, including videos, which can be large. |
 | `contextMenus` | The right-click menu. |
+| Access to sites (optional) | Only if you turn on **Save a phone view too**: Refboard then opens the page you just saved in a narrow window to screenshot it. Chrome asks first, and turning the option off gives the access back. |
 
 **Careful with logged-in pages:** a capture of your email, a dashboard or an admin screen contains what was on screen, and its saved HTML and text samples do too. Check a project before you share it or commit its folder to a public repository. Imported projects are checked too: only Refboard's own kinds of files and links are accepted from a shared ZIP or folder.
 
@@ -156,6 +169,8 @@ Everything stays on your computer. Refboard has no server, no account and no ana
 - Closed shadow roots in web components can't be read; open ones are scanned.
 - Colors are converted to sRGB hex, so wide-gamut (P3) colors are clipped to the nearest sRGB value.
 - Font previews use a site's fonts only if they're installed on your computer; the names are always recorded.
+- Scroll behaviour is found for `position: sticky`, GSAP ScrollTrigger pins and CSS scroll timelines. Sections that a scroll library moves with transforms are only described when you record them.
+- A phone view is the site in a 390px-wide browser window: the layout responds to the width, but it isn't a full phone emulation (no touch, desktop user agent).
 
 ## Development
 

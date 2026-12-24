@@ -113,6 +113,91 @@ async function whereSaved(board) {
   return `Downloads/${ROOT}/${board.folder}`;
 }
 
+/* ---------- phone view ---------- */
+
+// "Save a phone view too" (board → settings): after a page or section is saved,
+// open the same page in a 390px-wide window, measure it and save that screenshot
+// as a linked reference. Needs host access, which the user grants once (optional).
+const PHONE = { width: 390, height: 844 };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function phoneViewOn() {
+  const { phoneView } = await chrome.storage.local.get('phoneView');
+  return !!phoneView && (await chrome.permissions.contains({ origins: ['<all_urls>'] }));
+}
+
+async function waitForLoad(tabId, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if ((await chrome.tabs.get(tabId)).status === 'complete') return;
+    await wait(200);
+  }
+}
+
+async function capturePhoneView(pin, returnTo) {
+  if (pin.phoneOf || !/^https?:/.test(pin.url || '') || !(await phoneViewOn())) return null;
+  const win = await chrome.windows.create({ url: pin.url, type: 'popup', width: PHONE.width + 16, height: PHONE.height + 90, focused: true });
+  const tabId = win.tabs[0].id;
+  try {
+    await waitForLoad(tabId);
+    // Make the page area exactly 390 CSS px wide, whatever the window frame adds.
+    const [{ result: inner }] = await chrome.scripting.executeScript({ target: { tabId }, func: () => innerWidth });
+    if (inner !== PHONE.width) {
+      const w = await chrome.windows.get(win.id);
+      await chrome.windows.update(win.id, { width: w.width + PHONE.width - inner });
+    }
+    await wait(1500); // web fonts, entrance animations
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/scenes.js', 'src/content/analyze.js'] });
+    const selector = pin.kind === 'element' ? pin.analysis?.selector : null;
+    const [{ result: spot }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (sel) => {
+        const el = sel && document.querySelector(sel);
+        if (el) el.scrollIntoView({ block: 'start', behavior: 'instant' });
+        return { found: !!el, viewport: { width: innerWidth, height: innerHeight } };
+      },
+      args: [selector],
+    });
+    await wait(700);
+    const [{ result: data }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (sel) => {
+        const el = sel && document.querySelector(sel);
+        const d = el ? window.__refboardAnalyze.element(el) : window.__refboardAnalyze.page();
+        const r = el?.getBoundingClientRect();
+        return { ...d, rect: r ? { x: Math.max(0, r.left), y: Math.max(0, r.top), width: Math.min(r.width, innerWidth), height: Math.min(r.bottom, innerHeight) - Math.max(0, r.top) } : null };
+      },
+      args: [spot.found ? selector : null],
+    });
+    let image = await chrome.tabs.captureVisibleTab(win.id, { format: 'png' });
+    if (data.rect && data.rect.height > 40) image = await crop(image, data.rect, spot.viewport);
+    const { rect, viewport, ...rest } = data;
+    return await storePin({
+      ...rest,
+      kind: pin.kind,
+      title: `Phone view: ${pin.title}`,
+      board: pin.boardId,
+      image,
+      phoneOf: pin.id,
+      phoneWidth: spot.viewport.width,
+      categories: pin.categories || [],
+      tags: [...new Set([...(pin.tags || []), 'phone'])],
+      source: 'phone',
+    });
+  } catch (err) {
+    console.warn('Phone view failed', err);
+    return null;
+  } finally {
+    await chrome.windows.remove(win.id).catch(() => {});
+    if (returnTo) await chrome.windows.update(returnTo, { focused: true }).catch(() => {});
+  }
+}
+
+// After a save; never makes the save itself fail or wait.
+function phoneViewLater(pin, windowId) {
+  phoneViewOn().then((on) => on && capturePhoneView(pin, windowId)).catch(() => {});
+}
+
 /* ---------- saving ---------- */
 
 async function storePin(input) {
@@ -136,7 +221,8 @@ async function storePin(input) {
 }
 
 async function injectAnalyzer(tabId) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/analyze.js'] });
+  // scenes.js first: analyze.js and motion.js use it to describe scroll behaviour.
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/scenes.js', 'src/content/analyze.js'] });
 }
 
 // After the extension is reloaded or updated, tabs that were already open keep
@@ -150,6 +236,7 @@ function resetPage() {
   window.__refboardPickerActive = false;
   delete window.__refboardTeardown;
   delete window.__refboardAnalyze;
+  delete window.__refboardScenes;
 }
 
 async function injectUi(tabId) {
@@ -186,6 +273,7 @@ async function savePage(tabId, windowId, fields) {
 // Ctrl/Cmd+Shift+S: save the visible screen straight into the active project.
 async function quickScreenshot(tab) {
   const pin = await savePage(tab.id, tab.windowId, { source: 'shortcut' });
+  phoneViewLater(pin, tab.windowId);
   const board = await getBoard(pin.boardId);
   await toast(tab.id, { text: `Screenshot saved to ${board.name}`, pinId: pin.id, sub: pin.synced ? await whereSaved(board) : 'Saved in Chrome; open the board to write it to your folder', folder: pin.synced });
 }
@@ -375,8 +463,9 @@ const handlers = {
     const shot = await captureTab(sender.tab.windowId);
     return { image: await crop(shot, msg.rect, msg.viewport) };
   },
-  async savePin(msg) {
+  async savePin(msg, sender) {
     const pin = await storePin(msg.pin);
+    phoneViewLater(pin, sender?.tab?.windowId);
     return { ok: true, id: pin.id };
   },
   async updatePin(msg) {
@@ -419,6 +508,7 @@ const handlers = {
   },
   async savePage(msg) {
     const pin = await savePage(msg.tabId, msg.windowId, msg.fields);
+    phoneViewLater(pin, msg.windowId);
     return { ok: true, id: pin.id, boardName: (await getBoard(pin.boardId)).name };
   },
   async quickScreenshot(msg) {

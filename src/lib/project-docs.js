@@ -6,8 +6,9 @@
 // into .claude/skills/ as a skill. Pure functions, no browser APIs.
 
 import { consolidate } from './generate.js';
-import { siteOf, siteSummary, buildSiteDesignMd, contrast, wcag, fontTokenNames } from './design-md.js';
+import { siteOf, siteSummary, buildSiteDesignMd, contrast, wcag, fontTokenNames, colorUses, themeLines, themeVarRows, behaviourOf } from './design-md.js';
 import { analyzeMotion } from './motion.js';
+import { compareTokens, buildTokensDiffMd } from './token-diff.js';
 import { slug, pinPaths } from './paths.js';
 
 /* ---------- markdown helpers ---------- */
@@ -31,6 +32,17 @@ const toMs = (v) => (typeof v === 'number' ? v : String(v).endsWith('ms') ? pars
 const yamlString = (v) => JSON.stringify(String(v));
 const KIND_LABEL = { element: 'Section', page: 'Screenshot', recording: 'Recording' };
 
+// Keep in sync with MOTION_WORDS in src/content/picker.js.
+export const MOTION_WORDS = /\b(anim\w*|scroll\w*|motion|hover\w*|transition\w*|parallax|sticky|pin(ned)?|reveal\w*|fade\w*|slid\w*|carousel|marquee|stagger\w*|easing|bounc\w*|spring\w*|morph\w*)\b/i;
+export const isAboutMotion = (p) => p.categories?.includes('Animation') || MOTION_WORDS.test(`${p.note || ''} ${p.useFor || ''}`);
+
+// Stills that are about motion, from sites that have no recording in this set:
+// Claude can't see movement in a screenshot, so Build and Export warn first.
+export function motionWithoutRecording(pins) {
+  const recorded = new Set(pins.filter((p) => p.kind === 'recording').map((p) => p.hostname));
+  return pins.filter((p) => p.kind !== 'recording' && isAboutMotion(p) && !recorded.has(p.hostname));
+}
+
 function filesOf(pin) {
   return pin.files?.screenshot || pin.files?.video ? pin.files : pinPaths(pin);
 }
@@ -38,6 +50,82 @@ function filesOf(pin) {
 // Attached DESIGN.md files (from other tools), one per pin that has one.
 function attachedFiles(pins) {
   return pins.filter((p) => p.designMd?.text).map((p) => ({ pin: p, name: `attached/${slug(p.hostname, 30)}-${slug(p.id, 8)}.md`, data: p.designMd.text }));
+}
+
+/* ---------- the short brief ---------- */
+
+// Phone views are extra screenshots of another reference: they stay out of the merged tokens.
+const mainOf = (pins) => pins.filter((p) => !p.phoneOf);
+const phoneFor = (pins, pin) => pins.find((p) => p.phoneOf === pin.id);
+
+// Scroll behaviour of every reference, recordings first (they're measured), one per section.
+function behaviourBlocks(pins) {
+  const seen = new Set();
+  const out = [];
+  for (const p of [...pins].sort((a, b) => (b.kind === 'recording') - (a.kind === 'recording'))) {
+    for (const b of behaviourOf(p)) {
+      const key = `${p.hostname}|${b.selector}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...b, pin: p });
+    }
+  }
+  return out;
+}
+
+const oneLine = (b) => b.lines.filter((l) => !/^Seen while recording/.test(l)).map((l) => l.replace(/^(Pattern|Length|On screen|On click|On): /, '')).join('; ');
+
+// The picture to look at first: what moves, else the section the notes are about.
+function openFirst(pins) {
+  const main = mainOf(pins);
+  const rec = main.find((p) => p.kind === 'recording' && behaviourOf(p).length) || main.find((p) => p.kind === 'recording');
+  const scene = main.find((p) => p.kind !== 'recording' && behaviourOf(p).length && p.note);
+  const noted = main.find((p) => p.kind === 'element' && p.note) || main.find((p) => p.note);
+  const pick = rec || scene || noted || main[0];
+  if (!pick) return null;
+  const f = filesOf(pick);
+  return { pin: pick, file: f.contactSheet || f.screenshot || f.video, why: pick.kind === 'recording' ? 'key frames of the motion, numbered' : `“${pick.title}”` };
+}
+
+// Up to ten lines: the goal, what to take and ignore, the behaviour, the first picture.
+function briefSummary(board, pins, ctx = {}) {
+  const main = mainOf(pins);
+  const uses = [...new Set(main.map((p) => p.useFor).filter(Boolean))];
+  const takes = main.filter((p) => p.note);
+  const ignores = [...new Set(main.map((p) => p.ignore).filter(Boolean))];
+  const blocks = behaviourBlocks(main);
+  const first = openFirst(pins);
+  const theme = main.map((p) => siteOf(p)?.theme).find((t) => t?.mode);
+  const phones = pins.filter((p) => p.phoneOf);
+  const many = (list, fmt) => (list.length > 3 ? `${list.slice(0, 3).map(fmt).join('; ')}; and ${list.length - 3} more (references.md)` : list.map(fmt).join('; '));
+  return [
+    `- **Goal:** ${uses.length ? uses.join('; ') : `UI for ${board.name}`}, from ${plural(main.length, 'reference')}.`,
+    `- **Take:** ${takes.length ? many(takes, (p) => `${p.note} _(${p.hostname})_`) : 'no notes yet: see each reference'}`,
+    `- **Ignore:** ${ignores.length ? `${ignores.join('; ')}. Also` : 'Always'} logos, brand names, copy and photos.`,
+    blocks.length ? `- **Behaviour:** ${oneLine(blocks[0])}${blocks.length > 1 ? ` (and ${blocks.length - 1} more in DESIGN.md §7)` : ''}` : null,
+    first?.file ? `- **Open first:** ${code(first.file)} (${first.why})${phones.length ? `; phone views (390px) are in \`screenshots/\` too` : ''}` : null,
+    theme ? `- **Theme:** captured ${theme.mode}${theme.otherTheme ? `; the site also has a ${theme.otherTheme} theme. Build ${theme.mode} unless asked` : ''}.` : null,
+    ctx.diff ? `- **Your tokens:** ${ctx.diff.counts.same} same, ${ctx.diff.counts.new} new, ${ctx.diff.counts.conflict} conflicting → \`tokens.diff.md\`. Reuse yours; add only the new ones.` : null,
+    '- **Trust:** values marked _measured_ were read from the live page; color roles, token names, base units and motion triggers are _guessed_.',
+    '- **Values:** `DESIGN.md` (the system), `references.md` (every capture and its files), `tokens.css`.',
+  ].filter(Boolean);
+}
+
+// Every token in tokens.css as { token, value, group }, for comparing with the user's own.
+function refTokenList(tokens, pins, mt) {
+  let group = '';
+  const GROUP = { color: 'color', type: 'type size', spacing: 'spacing', radius: 'radius', elevation: 'shadow', motion: 'duration' };
+  return tokenLines(tokens, pins, mt).flatMap((l) => {
+    const c = /\/\* (\w+) \*\//.exec(l);
+    if (c) {
+      group = GROUP[c[1]] || c[1];
+      return [];
+    }
+    const m = /^\s*(--[\w-]+):\s*(.+);$/.exec(l);
+    if (!m) return [];
+    const g = m[1].startsWith('--font-') ? 'font' : m[1].startsWith('--ease-') ? 'easing' : group;
+    return [{ token: m[1], value: m[2], group: g }];
+  });
 }
 
 /* ---------- gathering the system from many references ---------- */
@@ -116,7 +204,7 @@ function referenceBoard(pins) {
     ['#', 'Reference', 'Type', 'What to take from it', 'File'],
     pins.map((p, i) => {
       const f = filesOf(p);
-      return [i + 1, `${p.title} (${p.hostname})`, KIND_LABEL[p.kind] || p.kind, p.note || (p.categories?.length ? `Focus: ${p.categories.join(', ')}` : '—'), code(f.screenshot || f.contactSheet || f.video)];
+      return [i + 1, `${p.title} (${p.hostname})`, p.phoneOf ? `Phone view (${p.phoneWidth || 390}px)` : KIND_LABEL[p.kind] || p.kind, p.note || (p.categories?.length ? `Focus: ${p.categories.join(', ')}` : '—'), code(f.screenshot || f.contactSheet || f.video)];
     }),
   );
 }
@@ -131,19 +219,29 @@ function visualDirection(pins, sites, tokens) {
   if (lines.length) out.push(`**In one line:** ${lines.join(', with ')}.`, '');
   for (const s of sites) out.push(`- **${s.host}:** ${siteSummary(s.sys)}`);
   if (sites.length) out.push('');
-  const notes = pins.filter((p) => p.note);
-  if (notes.length) {
-    out.push('### Intent (from your notes)', '', ...notes.map((p) => `- **${p.title}** (${KIND_LABEL[p.kind] || p.kind}, ${p.hostname}): ${p.note}`), '');
-  }
   out.push('### Reference board', '', referenceBoard(pins), '');
+  for (const s of sites.filter((x) => x.sys.theme?.mode)) {
+    out.push(`### Theme${sites.length > 1 ? ` (${s.host})` : ''}`, '', ...themeLines(s.sys.theme), '');
+    const rows = themeVarRows(s.sys.theme);
+    if (rows.length) out.push(table(['Variable', 'Light', 'Dark'], rows.map(([n, l, d]) => [code(n), code(l), code(d)])), '');
+  }
   return out;
 }
 
+const ROLE_ORDER = ['primary', 'accent', 'content', 'background', 'surface', 'text', 'border'];
+const roleRank = (role) => {
+  const i = ROLE_ORDER.findIndex((r) => String(role).toLowerCase().startsWith(r));
+  return i < 0 ? ROLE_ORDER.length : i;
+};
+
 function colorSection(tokens, sites) {
-  const items = tokens.colors.items;
+  // Listed by role (brand first), not by how much of the page each one covers.
+  const items = tokens.colors.items.map((c, i) => ({ c, i })).sort((a, b) => roleRank(a.c.role) - roleRank(b.c.role) || a.i - b.i).map((x) => x.c);
   if (!items.length) return [];
   const out = ['## 2. Color', '', tokens.colors.src.tagged ? `Taken from the references you tagged **Color**.` : 'Merged from all references (tag a reference with **Color** to make it the source).', ''];
-  out.push(table(['Token', 'Value', 'Role', 'Seen as', 'Source'], items.map((c) => [code(c.token), code(c.hex), c.role, c.roles.join(', '), c.sources.join(', ')])), '');
+  // What each color is used on, from the site it came from: that's why it got its role.
+  const usesOf = (c) => sites.map((s) => s.sys.colors.find((x) => x.hex === c.hex)).map(colorUses).find(Boolean) || '';
+  out.push(table(['Token', 'Value (measured)', 'Role (guessed)', 'Used on', 'Source'], items.map((c) => [code(c.token), code(c.hex), c.role, usesOf(c) || c.roles.join(', '), c.sources.join(', ')])), '');
   // Contrast pairings: every text-ish color on every background-ish color.
   const bgs = items.filter((c) => /background|surface|primary/i.test(c.role) && c.hex.length === 7).slice(0, 5);
   const texts = items.filter((c) => /text|primary|accent/i.test(c.role) && c.hex.length === 7).slice(0, 6);
@@ -157,7 +255,9 @@ function colorSection(tokens, sites) {
   out.push('### Rules', '');
   const primary = items.find((c) => /^primary/i.test(c.role));
   const bg = items.find((c) => /^background/i.test(c.role));
-  if (primary) out.push(`- ${code(primary.token)} (${primary.hex}) is for primary actions and brand moments. Use it sparingly so it stays loud.`);
+  if (primary) out.push(`- ${code(primary.token)} (${primary.hex}) is for primary actions and brand moments${usesOf(primary) ? ` (the site uses it on ${usesOf(primary)})` : ''}. Use it sparingly so it stays loud.`);
+  const content = items.filter((c) => /^content/i.test(c.role));
+  if (content.length) out.push(`- ${content.map((c) => `${code(c.token)} (${c.hex})`).join(', ')} fill${content.length === 1 ? 's' : ''} one or two large areas on the site (a feature card, an image backdrop): content, not brand. Don't use for buttons or links.`);
   if (bg) out.push(`- Page background is ${code(bg.token)} (${bg.hex}); cards and raised areas use the Surface colors.`);
   out.push('- Never introduce new hex values in components: add a token first.', '');
   return out;
@@ -171,7 +271,7 @@ function typographySection(tokens, sites, pins) {
   out.push('> These are the families the sites load. If a font isn’t licensed for your project, pick the closest available family and keep the scale and weights.', '');
   const scale = tokens.typeScale.items.slice().sort((a, b) => parseFloat(a.size) - parseFloat(b.size));
   if (scale.length) {
-    out.push('### Type scale', '', table(['Token', 'Size', 'Weight', 'Line height', 'Tracking', 'Family', 'Used on'], scale.map((t) => [code(t.name ? `--${t.name}` : ''), t.size, t.weight, t.lineHeight, t.letterSpacing, t.family, (t.tags || []).join(', ')])), '');
+    out.push('### Type scale', '', 'Sizes, weights and line heights are measured; the token names are Refboard’s.', '', table(['Token', 'Size', 'Weight', 'Line height', 'Tracking', 'Family', 'Used on'], scale.map((t) => [code(t.name ? `--${t.name}` : ''), t.size, t.weight, t.lineHeight, t.letterSpacing, t.family, (t.tags || []).join(', ')])), '');
   }
   const lead = leadSite(pins, sites, 'Typography');
   const els = Object.entries(lead?.sys.typography?.elements || {});
@@ -188,13 +288,15 @@ function spacingSection(pins, sites) {
   const l = lead.sys.layout || {};
   const out = ['## 4. Spacing & layout', '', `From ${lead.host}${pins.some((p) => p.categories?.includes('Layout')) ? ' (tagged Layout)' : ''}.`, ''];
   if (sp.base) {
-    out.push(`- **Base unit:** ${sp.base}px. Every padding, margin and gap is a multiple of it.`);
+    out.push(`- **Base unit:** ${sp.base}px (guessed from the measured values below). Keep padding, margins and gaps on multiples of it.`);
     out.push(`- **Spacing tokens:** ${[1, 2, 3, 4, 6, 8, 12, 16, 24].map((n) => `\`--space-${n}\` ${n * sp.base}px`).join(' · ')}`);
   }
   if (sp.scale?.length) out.push(`- **Values seen on the site:** ${sp.scale.join(', ')}`);
   if (l.containerWidths?.length) out.push(`- **Container max-widths:** ${l.containerWidths.map((w) => `${w}px`).join(', ')}`);
   if (l.gridColumns?.length) out.push(`- **Grid columns:** ${l.gridColumns.join(', ')}`);
   if (lead.sys.breakpoints?.length) out.push(`- **Breakpoints:** ${lead.sys.breakpoints.map((b) => `${b}px`).join(', ')}`);
+  const phones = pins.filter((p) => p.phoneOf);
+  if (phones.length) out.push(`- **Phone views (${phones[0].phoneWidth || 390}px wide):** ${phones.map((p) => `${code(filesOf(p).screenshot)} (${p.title.replace(/^Phone view: /, '')})`).join(', ')}. Build the small-screen layout from these, not from guesses.`);
   out.push('');
   return out;
 }
@@ -273,8 +375,17 @@ function motionSection(pins, sites, mt) {
       const key = kind + JSON.stringify(v.states.hover) + v.transition;
       return !seenHover.has(key) && seenHover.add(key);
     });
-  if (!recordings.length && !keyframes.length && !mt.durationTokens.length && !hovers.length) return [];
+  const blocks = behaviourBlocks(pins);
+  if (!recordings.length && !keyframes.length && !mt.durationTokens.length && !hovers.length && !blocks.length) return [];
   const out = ['## 7. Motion & interaction', ''];
+  if (blocks.length) {
+    out.push('### Scroll behaviour', '', 'How each section behaves as you scroll and click. Build this structure first; the effects below fill it in.', '');
+    for (const b of blocks) {
+      const where = `${b.pin.hostname}, ${b.pin.kind === 'recording' ? 'measured while recording' : 'read from the page layout'}`;
+      const head = b.title && b.title !== b.selector ? `**${b.title}** (${where}): \`${b.selector}\`` : `\`${b.selector}\` (${where})`;
+      out.push(`${head}${b.slideSelector ? `, slides \`${b.slideSelector}\`` : ''}`, '', '```', ...b.lines, '```', '');
+    }
+  }
   if (mt.durationTokens.length || mt.easingTokens.length) {
     out.push('### Motion tokens', '');
     out.push(table(['Token', 'Value', 'Source'], [...mt.durationTokens.map((d) => [code(d.token), `${d.ms}ms`, d.sources.join(', ')]), ...mt.easingTokens.map((e) => [code(e.token), code(e.value), e.sources.join(', ')])]), '');
@@ -289,9 +400,11 @@ function motionSection(pins, sites, mt) {
       if (p.note) out.push(`- **What I want:** ${p.note}`);
       out.push(`- **Files:** video ${code(f.video)}, contact sheet ${code(f.contactSheet)}, ${plural((f.frames || []).length, 'frame')} in ${code((f.frames?.[0] || '').split('/').slice(0, 2).join('/') + '/')}`);
       out.push(`- **Recorded area:** ${p.region?.width}×${p.region?.height}px for ${(p.duration / 1000).toFixed(1)}s`);
+      const steps = (p.frames || []).map((fr, k) => (fr.label ? `${k + 1} (${fr.label})` : null)).filter(Boolean);
+      if (steps.length) out.push(`- **Click steps:** frames ${steps.join(', ')}: before, during and after each click`);
       out.push(`- **Summary:** ${m.summary}`, '');
       if (m.effects.length) {
-        out.push(table(['#', 'Trigger', 'What happens', 'Duration', 'Easing', 'Stagger'], m.effects.slice(0, 12).map((e, j) => [j + 1, e.trigger.text, e.what || e.text, e.duration ? `${e.duration}ms${e.durationSource === 'measured' ? ' (measured)' : ''}` : 'follows scroll', e.easing ? code(e.easing) : '—', e.stagger ? `${e.stagger}ms` : '—'])), '');
+        out.push(table(['#', 'Trigger (guessed from what you did)', 'What happens', 'Duration', 'Easing', 'Stagger'], m.effects.slice(0, 12).map((e, j) => [j + 1, e.trigger.text, e.what || e.text, e.duration ? (e.durationSource === 'css' ? `${e.duration}ms (measured, CSS)` : `~${e.duration}ms (estimated from samples)`) : 'follows scroll', e.easing ? `${code(e.easing)}${e.durationSource === 'css' ? '' : ' (guessed)'}` : '—', e.stagger ? `~${e.stagger}ms` : '—'])), '');
         const snippets = m.effects.filter((e) => e.css).slice(0, 4);
         if (snippets.length) out.push('Starting point:', '', '```css', snippets.map((e) => `/* ${e.name} — ${e.trigger.text} */\n${e.css}`).join('\n\n'), '```', '');
       }
@@ -345,9 +458,10 @@ function tailwindTheme(tokens, pins, mt) {
 }
 
 export function buildProjectDesignMd(board, pins, opts = {}) {
-  const tokens = consolidate(pins);
-  const sites = sitesOf(pins);
-  const mt = motionTokens(pins, sites);
+  const main = mainOf(pins);
+  const tokens = consolidate(main);
+  const sites = sitesOf(main);
+  const mt = motionTokens(main, sites);
   const counts = ['page', 'element', 'recording'].map((k) => [k, pins.filter((p) => p.kind === k).length]).filter(([, n]) => n);
   const date = new Date(opts.date || Date.now()).toISOString().slice(0, 10);
   const out = [
@@ -355,22 +469,25 @@ export function buildProjectDesignMd(board, pins, opts = {}) {
     '',
     `> Built by Refboard on ${date} from ${plural(pins.length, 'reference')} (${counts.map(([k, n]) => plural(n, KIND_LABEL[k].toLowerCase())).join(', ')}) across ${plural(sites.length || new Set(pins.map((p) => p.hostname)).size, 'site')}. This is the source of truth for UI work in this project: tokens live in \`tokens.css\`, screenshots in \`screenshots/\`, recordings and their key frames in \`recordings/\` and \`frames/\`.`,
     '',
+    '**How to read it:** _measured_ values were read from the live pages; color roles, token names, the spacing base unit and motion triggers are _guessed_ by Refboard. Start with the summary in `PROMPT.md` or `SKILL.md`.',
+    '',
     '**Contents:** 1. Visual direction · 2. Color · 3. Typography · 4. Spacing & layout · 5. Shape & elevation · 6. Components · 7. Motion & interaction · 8. Do’s and don’ts · 9. Implementation',
     '',
     ...visualDirection(pins, sites, tokens),
     ...colorSection(tokens, sites),
-    ...typographySection(tokens, sites, pins),
+    ...typographySection(tokens, sites, main),
     ...spacingSection(pins, sites),
     ...shapeSection(tokens),
-    ...componentsSection(pins, sites, tokens),
-    ...motionSection(pins, sites, mt),
-    ...rulesSection(tokens, sites, pins),
+    ...componentsSection(main, sites, tokens),
+    ...motionSection(main, sites, mt),
+    ...rulesSection(tokens, sites, main),
     '## 9. Implementation',
     '',
     '- Import `tokens.css` once (e.g. in your global stylesheet) and use the variables everywhere.',
     '- Using Tailwind v4? Import `tailwind.theme.css` after Tailwind; its `@theme` block maps every token. Tailwind v3: merge `tailwind.theme.js` into `theme.extend`.',
     '- Machine-readable tokens (W3C Design Tokens / DTCG format, as read by Style Dictionary) are in `tokens.json`.',
-    sites.length && opts.includeSites !== false ? `- Full measured systems per source site: ${sites.map((s) => code(`sites/${slug(s.host, 40)}.DESIGN.md`)).join(', ')}.` : null,
+    sites.length && includeSitesFor(sites, opts) ? `- Full measured systems per source site: ${sites.map((s) => code(`sites/${slug(s.host, 40)}.DESIGN.md`)).join(', ')}.` : null,
+    board.ownTokens ? '- `tokens.diff.md` compares these tokens with the ones you pasted from your project: reuse yours, add only the new ones.' : null,
     attachedFiles(pins).length && opts.includeDesignMd !== false ? `- DESIGN.md files you attached from other tools: ${attachedFiles(pins).map((f) => code(f.name)).join(', ')}.` : null,
     '',
   ];
@@ -378,97 +495,79 @@ export function buildProjectDesignMd(board, pins, opts = {}) {
 }
 
 export function buildProjectSkillMd(board, pins, opts = {}) {
-  const tokens = consolidate(pins);
-  const sites = sitesOf(pins);
-  const mt = motionTokens(pins, sites);
+  const main = mainOf(pins);
+  const sites = sitesOf(main);
   const name = `${slug(board.name, 40)}-design`;
-  const recordings = pins.filter((p) => p.kind === 'recording');
-  const base = sites.map((s) => s.sys.spacing?.base).find(Boolean);
-  const fonts = tokens.fonts.items.map((f) => `${f.family} (${f.usage?.join('/') || 'text'})`).join(', ');
-  const kinds = [pins.some((p) => p.kind !== 'recording') && 'screenshots', recordings.length && 'screen recordings'].filter(Boolean).join(' and ');
+  const recordings = main.filter((p) => p.kind === 'recording');
+  const kinds = [main.some((p) => p.kind !== 'recording') && 'screenshots', recordings.length && 'screen recordings'].filter(Boolean).join(' and ');
   const attached = opts.includeDesignMd !== false ? attachedFiles(pins) : [];
   return [
     '---',
     `name: ${name}`,
-    `description: ${yamlString(`Design system and visual references for ${board.name}: colors, typography, spacing, components with hover/focus states, and motion, measured from ${plural(pins.length, 'saved reference')} with ${kinds || 'captures'}. Use whenever building, styling, animating or reviewing UI for ${board.name}.`)}`,
+    `description: ${yamlString(`Design system and visual references for ${board.name}: what to take and ignore from each, scroll behaviour, colors, typography, spacing, components with hover/focus states, and motion, measured from ${plural(main.length, 'saved reference')} with ${kinds || 'captures'}. Use whenever building, styling, animating or reviewing UI for ${board.name}.`)}`,
     '---',
     '',
     `# ${board.name} design`,
     '',
-    'This folder is a design brief collected with Refboard. Everything in it was measured from real websites the user saved, with their notes on what to take from each.',
+    'A design brief collected with Refboard: real websites the user saved, with their notes on what to take from each, and values measured on the live pages.',
+    '',
+    '## Summary',
+    '',
+    ...briefSummary(board, pins, { diff: opts.diff }),
     '',
     '## Files',
     '',
     table(['File', 'Use it for'], [
-      [code('DESIGN.md'), 'The full design system: color, type, spacing, components, motion, rules. Read the relevant section before coding.'],
-      [code('tokens.css'), 'CSS variables for every token. Import it and use the variables.'],
-      [code('tailwind.theme.css'), 'The same tokens as a Tailwind v4 `@theme` block (`tailwind.theme.js` for Tailwind v3).'],
-      [code('references.md'), 'Every capture with the user’s note and file paths.'],
-      [code('screenshots/'), 'What each saved page or section looks like.'],
-      recordings.length ? [code('frames/*/contact-sheet.jpg'), 'Key frames of each recording in one image, numbered with timestamps. This is how you see the motion.'] : null,
+      [code('DESIGN.md'), 'Every value: color, type, spacing, components with states, scroll behaviour and motion. Read the section you need.'],
+      [code('references.md'), 'Each capture: take / ignore / use it for, its files, its scroll behaviour.'],
+      [code('tokens.css'), 'CSS variables for every token (`tailwind.theme.css` for Tailwind v4, `tailwind.theme.js` for v3, `tokens.json` for DTCG tools).'],
+      opts.diff ? [code('tokens.diff.md'), 'Which of these tokens the project already has (same), lacks (new) or defines differently (conflicts).'] : null,
+      [code('screenshots/'), 'What each saved page or section looks like, plus phone views when there are any.'],
+      recordings.length ? [code('frames/*/contact-sheet.jpg'), 'Key frames of each recording in one image, numbered with timestamps (and before/during/after for clicks). This is how you see the motion.'] : null,
       recordings.length ? [code('recordings/'), 'The original videos (for humans; you cannot play them).'] : null,
-      sites.length && opts.includeSites !== false ? [code('sites/'), 'The complete measured system of each source site.'] : null,
+      sites.length && includeSitesFor(sites, opts) ? [code('sites/'), 'The complete measured system of each source site.'] : null,
       attached.length ? [code('attached/'), 'DESIGN.md files the user attached from other tools. Use them alongside DESIGN.md.'] : null,
     ].filter(Boolean)),
     '',
     '## Workflow',
     '',
-    '1. Read `references.md` to understand what the user wants from each reference.',
-    '2. Look at the screenshots, and the contact sheets for anything that moves.',
-    '3. Read the matching sections of `DESIGN.md` (components and motion have exact values and states).',
-    '4. If the project already has a theme, map these tokens onto it; otherwise add `tokens.css`.',
-    '5. Build. Then check the list below before you finish.',
+    '1. Read the summary, then open the picture it names.',
+    '2. Read `references.md`: what to take and what to ignore from each reference.',
+    `3. Take exact values from \`DESIGN.md\`${opts.diff ? ' and map them onto the project’s own tokens (`tokens.diff.md`)' : '; if the project already has a theme, map them onto it'}.`,
+    '4. Build the structure first (scroll behaviour, layout), then the look, then motion. Check the list below before you finish.',
     '',
-    '## Quick reference',
-    '',
-    tokens.colors.items.length ? `- **Colors:** ${tokens.colors.items.slice(0, 8).map((c) => `${c.role} ${code(c.hex)}`).join(', ')}` : null,
-    fonts ? `- **Fonts:** ${fonts}` : null,
-    base ? `- **Spacing:** ${base}px grid` : null,
-    tokens.radii.items.length ? `- **Radius:** ${tokens.radii.items.map((r) => r.value).join(', ')}` : null,
-    mt.durationTokens.length ? `- **Motion:** ${mt.durationTokens.map((d) => `${d.ms}ms`).join(' / ')}${mt.easingTokens[0] ? ` with ${code(mt.easingTokens[0].value)}` : ''}` : null,
-    '',
-    recordings.length ? '## Motion to reproduce' : null,
-    recordings.length ? '' : null,
-    ...recordings.flatMap((p, i) => {
-      const m = motionOf(p);
-      const f = filesOf(p);
-      return [`- **R${i + 1}. ${p.title}** (${code(f.contactSheet)})${p.note ? `: ${p.note}` : ''}`, ...(m.effects.length ? m.effects.slice(0, 5).map((e) => `  - ${e.text}`) : [`  - ${m.summary}`])];
-    }),
-    recordings.length ? '' : null,
     '## Rules',
     '',
     '- Use tokens only; no new hex values, sizes, radii or durations.',
-    '- Every interactive element gets hover, focus-visible and active states (see DESIGN.md §6).',
+    '- Every interactive element gets hover, focus-visible and active states (DESIGN.md §6).',
     '- Animate transform/opacity; respect `prefers-reduced-motion`.',
     '- Match the intent of the notes, not the pixels. Never copy logos, brand names, copy or imagery.',
+    '- Trust _measured_ values; treat _guessed_ ones (roles, names, triggers) as a starting point.',
     '',
     '## Before you finish',
     '',
     '- [ ] Colors, type, spacing and radii come from the tokens',
-    '- [ ] Text/background pairs are AA (see DESIGN.md §2 contrast table)',
+    '- [ ] Text/background pairs are AA (DESIGN.md §2 contrast table)',
     '- [ ] Hover, focus and active states exist and match §6',
+    behaviourBlocks(main).length ? '- [ ] Scroll behaviour matches §7: pinning, length, slides, progress, what clicks open' : null,
     recordings.length ? '- [ ] Motion matches the recorded trigger, duration, easing and stagger (§7)' : null,
-    '- [ ] Works at the breakpoints in §4',
+    pins.some((p) => p.phoneOf) ? '- [ ] The small-screen layout matches the phone views' : '- [ ] Works at the breakpoints in §4',
     '',
   ].filter((x) => x !== null).join('\n');
 }
 
-export function buildProjectPrompt(board, pins) {
+// The short brief to paste into Claude Code: the summary and how to work.
+export function buildProjectPrompt(board, pins, opts = {}) {
   return [
     `# Build brief: ${board.name}`,
     '',
-    `I collected ${plural(pins.length, 'design reference')} for ${board.name} with Refboard. This folder has everything: \`DESIGN.md\` (the design system), \`tokens.css\`, screenshots, and for animations, recordings with key-frame contact sheets.`,
-    '',
-    '## What I want',
-    '',
-    ...pins.map((p, i) => `${i + 1}. **${p.title}** (${KIND_LABEL[p.kind] || p.kind} from ${p.hostname}): ${p.note || 'see the capture'}${p.categories?.length ? ` _(focus: ${p.categories.join(', ')})_` : ''}`),
+    ...briefSummary(board, pins, { diff: opts.diff }),
     '',
     '## How to work',
     '',
-    '1. Read `SKILL.md`, then `references.md` and the relevant parts of `DESIGN.md`.',
-    '2. Reply first with a short plan: tokens to add, components to build, motion to implement, and any questions.',
-    '3. Build reusable, accessible components with the tokens; match the intent of each note, not a pixel copy.',
-    '4. Don’t copy logos, brand names, text or images from the reference sites.',
+    '1. Read `SKILL.md`, open the picture named above, then read `references.md` and the sections of `DESIGN.md` you need.',
+    '2. Reply first with a short plan: the structure (scroll behaviour, layout), the tokens you’ll add or reuse, the components, the motion, and any questions.',
+    '3. Build reusable, accessible components; match the intent of each note, not a pixel copy.',
     '',
   ].join('\n');
 }
@@ -482,7 +581,12 @@ export function buildReferencesMd(board, pins, opts = {}) {
     out.push(`- **Type:** ${KIND_LABEL[p.kind] || p.kind}${p.source === 'shortcut' ? ' (shortcut)' : ''}`);
     out.push(`- **Site:** ${p.hostname} — ${p.url}`);
     out.push(`- **Saved:** ${new Date(p.createdAt).toISOString().slice(0, 16).replace('T', ' ')}`);
-    out.push(`- **Note:** ${p.note || '_none_'}`);
+    if (p.phoneOf) out.push(`- **Phone view of:** ${pins.find((x) => x.id === p.phoneOf)?.title || 'another reference'} (${p.phoneWidth || 390}px wide)`);
+    out.push(`- **Take:** ${p.note || '_none_'}`);
+    if (p.ignore) out.push(`- **Ignore:** ${p.ignore}`);
+    if (p.useFor) out.push(`- **Use it for:** ${p.useFor}`);
+    const phone = phoneFor(pins, p);
+    if (phone) out.push(`- **Phone view:** ${code(filesOf(phone).screenshot)}`);
     if (p.categories?.length) out.push(`- **Focus:** ${p.categories.join(', ')}`);
     if (p.tags?.length) out.push(`- **Tags:** ${p.tags.join(', ')}`);
     if (f.screenshot) out.push(`- **Screenshot:** ${code(f.screenshot)}`);
@@ -494,8 +598,10 @@ export function buildReferencesMd(board, pins, opts = {}) {
       out.push(`- **Motion:** ${m.summary}`);
       for (const e of m.effects.slice(0, 6)) out.push(`  - ${e.text}`);
     }
+    for (const b of behaviourOf(p)) out.push(`- **Scroll behaviour** (\`${b.selector}\`): ${oneLine(b)}`);
     const sys = siteOf(p);
     if (sys?.colors) out.push(`- **Site character:** ${siteSummary(sys)}`);
+    if (sys?.theme?.mode && !p.phoneOf) out.push(`- **Theme:** ${themeLines(sys.theme).join(' ').replace(/\*\*/g, '')}`);
     if (attached.has(p.id)) out.push(`- **Attached DESIGN.md:** ${code(attached.get(p.id))} (${p.designMd.name})`);
     if (opts.includeHtml && p.kind === 'element' && p.analysis?.html) out.push('', '<details><summary>HTML structure (trimmed)</summary>', '', '```html', p.analysis.html, '```', '</details>');
     out.push('');
@@ -596,25 +702,34 @@ export function buildRestoreJson(board, pins, opts = {}) {
   return JSON.stringify({ app: 'refboard', version: 3, generatedAt: new Date(opts.date || Date.now()).toISOString(), project: board, pins: lite }, null, 2) + '\n';
 }
 
+// Per-site systems repeat DESIGN.md when everything comes from one site: then
+// they're only written when asked for explicitly.
+const includeSitesFor = (sites, opts) => (opts.includeSites === undefined ? sites.length > 1 : !!opts.includeSites);
+
 // Everything Build writes (text files; media is written when captured).
 // opts: includeSites (default true), includeDesignMd (default true), includeHtml (default false), date.
 export function buildProjectFiles(board, pins, opts = {}) {
   const ordered = [...pins].sort((a, b) => a.createdAt - b.createdAt);
-  const tokens = consolidate(ordered);
-  const sites = sitesOf(ordered);
-  const mt = motionTokens(ordered, sites);
+  const main = mainOf(ordered);
+  const tokens = consolidate(main);
+  const sites = sitesOf(main);
+  const mt = motionTokens(main, sites);
+  // The user's own tokens.css (pasted on the project): what's the same, new, conflicting.
+  const diff = board.ownTokens ? compareTokens(board.ownTokens, refTokenList(tokens, main, mt)) : null;
+  opts = { ...opts, diff };
   const files = [
     { name: 'SKILL.md', data: buildProjectSkillMd(board, ordered, opts) },
     { name: 'DESIGN.md', data: buildProjectDesignMd(board, ordered, opts) },
-    { name: 'PROMPT.md', data: buildProjectPrompt(board, ordered) },
+    { name: 'PROMPT.md', data: buildProjectPrompt(board, ordered, opts) },
     { name: 'references.md', data: buildReferencesMd(board, ordered, opts) },
-    { name: 'tokens.css', data: buildTokensCssFull(tokens, ordered, mt) },
-    { name: 'tokens.json', data: buildTokensJson(tokens, ordered, mt) },
-    { name: 'tailwind.theme.css', data: tailwindThemeCss(tokens, ordered, mt) },
-    { name: 'tailwind.theme.js', data: tailwindTheme(tokens, ordered, mt) },
+    { name: 'tokens.css', data: buildTokensCssFull(tokens, main, mt) },
+    { name: 'tokens.json', data: buildTokensJson(tokens, main, mt) },
+    { name: 'tailwind.theme.css', data: tailwindThemeCss(tokens, main, mt) },
+    { name: 'tailwind.theme.js', data: tailwindTheme(tokens, main, mt) },
     { name: 'refboard.json', data: buildRestoreJson(board, ordered, opts) },
   ];
-  if (opts.includeSites !== false) for (const s of sites) files.push({ name: `sites/${slug(s.host, 40)}.DESIGN.md`, data: buildSiteDesignMd(s.pin, opts) });
+  if (diff) files.splice(5, 0, { name: 'tokens.diff.md', data: buildTokensDiffMd(board.name, diff) });
+  if (includeSitesFor(sites, opts)) for (const s of sites) files.push({ name: `sites/${slug(s.host, 40)}.DESIGN.md`, data: buildSiteDesignMd(s.pin, opts) });
   if (opts.includeDesignMd !== false) for (const f of attachedFiles(ordered)) files.push({ name: f.name, data: f.data });
   return files;
 }

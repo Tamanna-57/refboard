@@ -76,12 +76,30 @@ function frameGrabber(track) {
   };
 }
 
+// The first and last frames, every labelled frame (click steps), then the frames
+// that changed most, in time order.
 export function pickKeyFrames(candidates, max = MAX_KEY_FRAMES) {
   if (candidates.length <= max) return candidates;
   const first = candidates[0];
   const last = candidates[candidates.length - 1];
-  const middle = candidates.slice(1, -1).sort((a, b) => b.diff - a.diff).slice(0, max - 2);
-  return [first, ...middle.sort((a, b) => a.t - b.t), last];
+  const labelled = candidates.slice(1, -1).filter((c) => c.label).slice(0, max - 2);
+  const middle = candidates.slice(1, -1).filter((c) => !c.label).sort((a, b) => b.diff - a.diff).slice(0, Math.max(0, max - 2 - labelled.length));
+  return [first, ...[...labelled, ...middle].sort((a, b) => a.t - b.t), last];
+}
+
+// For each click (in recorder time): the frame just before it, one while things
+// move (~250ms after) and one after it settles (~900ms after).
+export function labelClickSteps(candidates, clicks) {
+  const nearest = (t, from, to) => candidates.filter((c) => c.t >= from && c.t <= to).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+  for (const click of clicks.slice(0, 3)) {
+    const what = click.text ? `"${click.text.slice(0, 24)}"` : 'click';
+    const before = [...candidates].reverse().find((c) => c.t <= click.t && !c.label);
+    const during = nearest(click.t + 250, click.t + 60, click.t + 600);
+    const after = nearest(click.t + 900, click.t + 600, click.t + 2000);
+    if (before) before.label = `before ${what}`;
+    if (during && !during.label) during.label = `during ${what}`;
+    if (after && !after.label) after.label = `after ${what}`;
+  }
 }
 
 export async function contactSheet(frames) {
@@ -99,7 +117,7 @@ export async function contactSheet(frames) {
     const x = gap + (i % cols) * (cellW + gap);
     const y = gap + Math.floor(i / cols) * (cellH + gap);
     ctx.drawImage(bmp, x, y, cellW, cellH);
-    const label = `${i + 1} · ${(frames[i].t / 1000).toFixed(1)}s`;
+    const label = `${i + 1} · ${(frames[i].t / 1000).toFixed(1)}s${frames[i].label ? ` · ${frames[i].label}` : ''}`;
     ctx.font = '600 15px system-ui, sans-serif';
     const w = ctx.measureText(label).width + 16;
     ctx.fillStyle = 'rgba(10,10,10,.85)';
@@ -127,6 +145,7 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit,
   track.addEventListener('ended', () => onEnded?.(), { once: true });
   recorder.start(1000);
   const started = performance.now();
+  const startedAt = Date.now(); // wall clock, to line clicks recorded in the page up with frames
 
   const grabber = frameGrabber(track.clone());
   const candidates = [];
@@ -176,7 +195,9 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit,
 
   return {
     mime,
-    async stop() {
+    startedAt,
+    // clicks: [{ t, text }] in this recording's time, to keep before/during/after frames.
+    async stop({ clicks = [] } = {}) {
       clearTimeout(limit);
       clearInterval(timer);
       tick(); // one last frame
@@ -187,10 +208,11 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit,
       await recorderStopped;
       grabber.close();
       stream.getTracks().forEach((t) => t.stop());
+      labelClickSteps(candidates, clicks);
       const keys = pickKeyFrames(candidates);
       const frames = await Promise.all(keys.map(async (k) => {
         const blob = await k.blob;
-        return { t: k.t, blob, image: await blobToDataUrl(blob) };
+        return { t: k.t, blob, image: await blobToDataUrl(blob), ...(k.label ? { label: k.label } : {}) };
       }));
       const sheet = frames.length ? await contactSheet(frames) : null;
       return {
@@ -199,7 +221,7 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit,
         duration,
         size,
         videoSize,
-        frames: frames.map(({ t, image }) => ({ t, image })),
+        frames: frames.map(({ t, image, label }) => ({ t, image, ...(label ? { label } : {}) })),
         contactSheet: sheet ? await blobToDataUrl(sheet) : null,
       };
     },

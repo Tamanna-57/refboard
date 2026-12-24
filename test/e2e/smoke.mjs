@@ -23,7 +23,8 @@ manifest.host_permissions = ['<all_urls>'];
 fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify(manifest));
 
 const site = fs.readFileSync(path.join(ROOT, 'test/e2e/site.html'));
-const server = http.createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(site));
+const scrollSite = fs.readFileSync(path.join(ROOT, 'test/e2e/scroll.html'));
+const server = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(req.url.startsWith('/scroll') ? scrollSite : site));
 await new Promise((r) => server.listen(0, r));
 const SITE = `http://localhost:${server.address().port}/`;
 
@@ -54,7 +55,7 @@ try {
 
   // The analyzer on a page written with modern CSS.
   const data = await sw.evaluate(async (id) => {
-    await chrome.scripting.executeScript({ target: { tabId: id }, files: ['src/content/analyze.js'] });
+    await chrome.scripting.executeScript({ target: { tabId: id }, files: ['src/content/scenes.js', 'src/content/analyze.js'] });
     const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => window.__refboardAnalyze.page() });
     return result;
   }, tabId);
@@ -65,6 +66,36 @@ try {
   check(sys.cssVars['--brand'], 'CSS variables inside @layer are read', JSON.stringify(sys.cssVars));
   check(sys.breakpoints.includes(768), 'range media queries (width >= 48rem) are read', JSON.stringify(sys.breakpoints));
   check(hexes.includes('#7828c8'), 'web components (shadow DOM) are scanned', hexes.join(' '));
+
+  // A portfolio page: pinned work section, amber buttons next to one big blue card, light + dark themes.
+  const scroll = await ctx.newPage();
+  watch(scroll, 'scroll page');
+  await scroll.goto(`${SITE}scroll`);
+  const scrollTab = await sw.evaluate(async (url) => (await chrome.tabs.query({})).find((t) => t.url === url).id, `${SITE}scroll`);
+  const run = (func) => sw.evaluate(async ([id, f]) => {
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: id }, func: new Function(`return (${f})()`) });
+    return result;
+  }, [scrollTab, func.toString()]);
+  await sw.evaluate((id) => chrome.scripting.executeScript({ target: { tabId: id }, files: ['src/content/scenes.js', 'src/content/analyze.js'] }), scrollTab);
+  const p = (await run(() => window.__refboardAnalyze.page())).site;
+  const role = (hex) => p.colors.find((c) => c.hex === hex)?.role;
+  check(role('#f3b44a') === 'Primary', 'the primary color comes from buttons and links, not area', p.colors.map((c) => `${c.hex} ${c.role}`).join(', '));
+  check(role('#1d4ed8') === 'Content', 'a big one-off colored card is a content color', role('#1d4ed8'));
+  check(p.theme?.mode === 'light' && p.theme.otherTheme === 'dark' && p.theme.toggle && p.theme.vars.dark['--bg'] === '#0b0d14', 'light theme captured, dark theme and toggle found', JSON.stringify(p.theme));
+  const sc = p.scrollScenes?.scenes?.[0];
+  check(sc && sc.length === 6300 && sc.slides === 10 && sc.progress?.kind === 'dashes' && /one at a time/.test(sc.layout), 'pinned scroll section: 6300px, 10 slides, progress dashes', JSON.stringify(sc));
+  await scroll.evaluate(() => scrollTo({ top: document.querySelector('.work-track').offsetTop + 1300, behavior: 'instant' }));
+  await scroll.waitForTimeout(600);
+  await run(() => {
+    window.__clicks = window.__refboardScenes.watchClicks();
+    return true;
+  });
+  const open = await scroll.locator('.slide.is-active .open').boundingBox();
+  await scroll.mouse.click(open.x + open.width / 2, open.y + open.height / 2);
+  await scroll.waitForTimeout(1300);
+  const reveals = await run(() => window.__clicks.stop());
+  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify(reveals));
+  await scroll.close();
 
   // Saving, as the popup does.
   const board = await ctx.newPage();

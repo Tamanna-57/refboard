@@ -22,8 +22,10 @@ export const pins = [
 
 const files = Object.fromEntries(buildProjectFiles(board, pins, { date: t0 }).map((f) => [f.name, f.data]));
 
-test('writes the full set of files', () => {
-  assert.deepEqual(Object.keys(files), ['SKILL.md', 'DESIGN.md', 'PROMPT.md', 'references.md', 'tokens.css', 'tokens.json', 'tailwind.theme.css', 'tailwind.theme.js', 'refboard.json', 'sites/tapeco-test.DESIGN.md']);
+test('writes the full set of files (no per-site copy when everything is from one site)', () => {
+  assert.deepEqual(Object.keys(files), ['SKILL.md', 'DESIGN.md', 'PROMPT.md', 'references.md', 'tokens.css', 'tokens.json', 'tailwind.theme.css', 'tailwind.theme.js', 'refboard.json']);
+  const withSites = buildProjectFiles(board, pins, { date: t0, includeSites: true }).map((f) => f.name);
+  assert.ok(withSites.includes('sites/tapeco-test.DESIGN.md'));
 });
 
 test('DESIGN.md has every section with real values', () => {
@@ -76,7 +78,7 @@ test('SKILL.md frontmatter stays valid YAML whatever the project is called', () 
   const tricky = { ...board, name: 'Client: Acme #2 "v1"' };
   const fm = frontmatter(buildProjectFiles(tricky, pins, { date: t0 }).find((f) => f.name === 'SKILL.md').data);
   assert.equal(fm.name, 'client-acme-2-v1-design');
-  assert.match(fm.description, /^Design system and visual references for Client: Acme #2 "v1": colors/);
+  assert.match(fm.description, /^Design system and visual references for Client: Acme #2 "v1": what to take/);
   assert.doesNotMatch(frontmatter(files['SKILL.md']).name, /[: ]/);
 });
 

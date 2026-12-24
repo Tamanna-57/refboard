@@ -28,6 +28,9 @@ body { display: grid; grid-template-columns: 250px 1fr; min-height: 100vh; }
 .tags .none { color: var(--text-3); font-size: var(--fs-sm); }
 .sidebar .chips { padding: 0 4px; }
 .sidebar footer { margin-top: auto; display: flex; flex-direction: column; border-top: 1px solid var(--border); padding-top: 10px; }
+.sidebar .toggle { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-weight: 500; cursor: pointer; border-radius: var(--r-md); }
+.sidebar .toggle:hover { background: var(--surface-2); }
+.sidebar .toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--text); }
 .sidebar .version { padding: 8px 10px 0; font: var(--fs-xs) var(--mono); color: var(--text-3); }
 
 /* Where captures are saved */
@@ -138,7 +141,10 @@ kbd { font: var(--fs-sm) var(--mono); background: var(--surface); border: 1px so
 .ask { padding: 22px 24px 20px; }
 .ask h2 { margin: 0; font-size: var(--fs-lg); font-weight: 700; }
 .ask p { margin: 6px 0 0; color: var(--text-2); font-size: var(--fs-base); }
+.ask-modal.tokens { width: min(640px, calc(100vw - 32px)); }
+.ask textarea.code { width: 100%; min-height: 240px; margin-top: 14px; font: var(--fs-sm)/1.5 var(--mono); resize: vertical; box-sizing: border-box; }
 .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.ask-actions .spacer { flex: 1; }
 
 .detail { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); gap: 24px; align-items: start; }
 .detail .shot { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: auto; max-height: calc(100vh - 170px); position: sticky; top: 0; }
