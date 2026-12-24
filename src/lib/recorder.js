@@ -1,8 +1,8 @@
 // Records a MediaStream (a captured tab) and picks key frames of one area.
 //
 // Smoothness: the video is encoded by Chrome's own MediaRecorder straight from
-// the captured track, with no JavaScript touching individual frames, so it keeps
-// the tab's real frame rate. Key frames are grabbed separately from a clone of
+// the captured track (a steady 30 fps, see recStart in offscreen.js), with no
+// JavaScript touching individual frames. Key frames are grabbed separately from a clone of
 // the track every 150ms, cropped to the area the user drew; that work can never
 // delay the video. Used by the offscreen document (needs a window context).
 

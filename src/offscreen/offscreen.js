@@ -10,17 +10,24 @@ import { thumbnail, toBlob } from '../lib/images.js';
 
 let session = null; // { recording, meta, rect }
 
+const MAX_CAPTURE_PX = 1920;
+const CAPTURE_FPS = 30;
+
 const handlers = {
   async recStart({ streamId, rect, viewport, meta, maxMs }) {
     if (session) throw new Error('A recording is already running.');
-    // Capture at the tab's real pixel size: tab capture scales up to whatever
-    // maximum is requested, and encoding extra pixels costs frame rate.
-    const scale = Math.min(viewport.dpr || 1, 2);
-    const width = Math.min(3840, Math.round(viewport.width * scale));
-    const height = Math.min(2160, Math.round(viewport.height * scale));
+    // Every captured frame is copied out of the tab and encoded while the page is
+    // animating, so capture costs the page frame rate. At a Retina screen's full
+    // 2880×1800 and up to 60 fps, the page itself dropped to ~22 fps and the video
+    // came out uneven. So: at most 1920 px on the long side (never more than the
+    // tab's real pixels), and a steady 30 fps, which keeps every frame evenly spaced.
+    const longSide = Math.max(viewport.width, viewport.height);
+    const scale = Math.min(viewport.dpr || 1, 2, MAX_CAPTURE_PX / longSide);
+    const width = Math.round(viewport.width * scale);
+    const height = Math.round(viewport.height * scale);
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: width, maxHeight: height, minFrameRate: 30, maxFrameRate: 60 } },
+      video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: width, maxHeight: height, minFrameRate: CAPTURE_FPS, maxFrameRate: CAPTURE_FPS } },
     });
     const recording = startRecording(stream, rect, viewport, {
       maxMs,

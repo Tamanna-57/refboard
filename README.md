@@ -150,6 +150,7 @@ Everything stays on your computer. Refboard has no server, no account and no ana
 
 - Screenshots capture what's visible; scroll a tall section into view first.
 - Recording captures the visible part of the current tab only (not other windows), up to 60 seconds, without sound. The video shows the whole tab; the key frames and contact sheet show the area you drew. Keep the tab in front while recording.
+- Videos are recorded at a steady 30 fps and at most 1920 px on the long side (a Retina screen records at 1920×1200, not 2880×1800). Capturing more makes the page itself stutter while you record, and the video uneven.
 - Chrome doesn't let extensions run on `chrome://` pages or the Chrome Web Store.
 - Stylesheets served from another domain (common with CDNs) can't be read by extensions, so their hover states, keyframes, breakpoints and CSS variables are missing. Computed styles (colors, fonts, spacing, components) are still measured.
 - Closed shadow roots in web components can't be read; open ones are scanned.
