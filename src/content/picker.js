@@ -28,12 +28,12 @@
       .overlay { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: transparent; }
       /* The box glides between targets; everything outside it is dimmed. */
       .box { position: fixed; top: 0; left: 0; border: 2px solid #fff; border-radius: 6px; pointer-events: none; display: none;
-             box-shadow: 0 0 0 1.5px #0a0a0a, 0 0 0 100vmax rgba(10, 10, 10, 0.32);
+             box-shadow: 0 0 0 2px var(--rb-accent), 0 0 0 100vmax rgba(23, 16, 31, 0.4);
              will-change: transform, width, height;
              transition: transform 160ms cubic-bezier(.2, .8, .2, 1), width 160ms cubic-bezier(.2, .8, .2, 1),
                          height 160ms cubic-bezier(.2, .8, .2, 1), border-radius 160ms ease, opacity 120ms ease; }
       .box.instant, .box.drawing { transition: none; }
-      :host(.record) .box { border-color: var(--rb-rec); box-shadow: 0 0 0 1.5px var(--rb-rec), 0 0 0 100vmax rgba(10, 10, 10, 0.32); }
+      :host(.record) .box { border-color: var(--rb-rec); box-shadow: 0 0 0 1.5px var(--rb-rec), 0 0 0 100vmax rgba(23, 16, 31, 0.4); }
       :host(.record) .label { background: var(--rb-rec); }
       .box.drawing { border-style: dashed; }
       .label { position: fixed; top: 0; left: 0; display: none; align-items: center; gap: 6px; pointer-events: none; white-space: nowrap;

@@ -135,12 +135,12 @@
     root.innerHTML = `
       <style>
         ${window.__refboardUi?.css || ''}
-        .pill { display: flex; align-items: center; gap: 8px; background: var(--rb-ink, #0a0a0a); color: #fff; border-radius: var(--rb-r-pill, 999px); padding: 6px 6px 6px 12px;
+        .pill { display: flex; align-items: center; gap: 8px; background: var(--rb-ink, #17101f); color: #fff; border-radius: var(--rb-r-pill, 999px); padding: 6px 6px 6px 12px;
                 font-size: var(--rb-fs-sm, 12px); font-weight: 600; box-shadow: var(--rb-shadow); }
         .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rb-rec, #ff3b30); animation: blink 1s infinite; }
         @keyframes blink { 50% { opacity: .3 } }
         .btn.dark { border-radius: var(--rb-r-pill, 999px); padding: 4px 10px; }
-        small { color: var(--rb-on-ink-2, #a3a3a3); font-weight: 500; }
+        small { color: var(--rb-on-ink-2, #b9a9d6); font-weight: 500; }
       </style>
       <div class="pill" role="status"><span class="dot" aria-hidden="true"></span><span class="time" aria-label="Recording time">0:00</span><small>${shortcut ? `${shortcut} to stop` : ''}</small><button class="btn dark">Stop</button></div>`;
     root.querySelector('button').onclick = onStop;
