@@ -26,7 +26,9 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .action.primary kbd { background: rgba(255, 255, 255, 0.14); border-color: transparent; color: #fff; }
 .action.recording { border-color: var(--rec); }
 .action.recording span { color: var(--danger); }
-.shortcut-help { margin: 8px 2px 0; font-size: var(--fs-sm); text-align: right; }
+.shortcut-help { margin: 8px 2px 0; font-size: var(--fs-sm); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shortcut-help .toggle { display: flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
+.shortcut-help .toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--text); }
 .shortcut-help a { color: var(--text-2); }
 .page-note { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .page-note summary { cursor: pointer; font-size: var(--fs-base); font-weight: 500; color: var(--text-2); padding: 4px 2px; }

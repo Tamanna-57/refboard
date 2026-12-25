@@ -174,8 +174,18 @@
 
   // While recording: which slide is showing at each sample, and whether the scene
   // stayed put while the page scrolled (that's what "pinned" means on screen).
+  // The element that scrolls a scene: the page, or an inner container.
+  function scrollerOf(el) {
+    for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const s = getComputedStyle(n);
+      if (/(auto|scroll|overlay)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 20) return n;
+    }
+    return null;
+  }
+
   function tracker(scenes) {
     const log = scenes.map(() => []);
+    const scrollers = scenes.map((sc) => scrollerOf(sc._el));
     return {
       sample(t) {
         scenes.forEach((sc, i) => {
@@ -190,7 +200,7 @@
               active = j;
             }
           });
-          log[i].push([t, Math.round(scrollY), Math.round(r.top), active]);
+          log[i].push([t, Math.round(scrollers[i] ? scrollers[i].scrollTop : scrollY), Math.round(r.top), active]);
         });
       },
       result() {
@@ -246,8 +256,15 @@
         stats.errors.push(String(err));
       }
     };
+    let down = null;
+    const onDown = (e) => (down = { x: e.clientX, y: e.clientY });
     const onClick = (e) => {
       stats.clicks++;
+      // The click that ends a drag (on a ring, a slider) didn't open anything.
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
+        stats.drags = (stats.drags || 0) + 1;
+        return;
+      }
       if (reveals.length >= 10 || own(e.target)) return;
       const target = e.target.closest?.('a, button, [role=button], summary, [onclick], [data-action]') || e.target;
       const before = new Set(overlays());
@@ -323,9 +340,11 @@
       }
     };
     document.addEventListener('click', safe, true);
+    document.addEventListener('pointerdown', onDown, true);
     return {
       stop() {
         document.removeEventListener('click', safe, true);
+        document.removeEventListener('pointerdown', onDown, true);
         // Stopped right after a click: look now rather than lose it.
         for (const job of [...pending]) {
           try {
@@ -340,7 +359,101 @@
     };
   }
 
+  /* ---------- effects the CSS can't explain ---------- */
+
+  // A ring of items placed in 3D (rotateY/rotateX + translateZ on each child):
+  // reads each child's angle and distance from its matrix3d.
+  function ring3d(el) {
+    const kids = [...el.children].slice(0, 80);
+    if (kids.length < 3) return null;
+    const items = [];
+    for (const k of kids) {
+      const m = /^matrix3d\(([^)]+)\)/.exec(getComputedStyle(k).transform);
+      if (!m) continue;
+      const n = m[1].split(',').map(Number);
+      const y = { angle: (Math.atan2(n[8], n[0]) * 180) / Math.PI, radius: Math.hypot(n[12], n[14]) };
+      const x = { angle: (Math.atan2(n[6], n[5]) * 180) / Math.PI, radius: Math.hypot(n[13], n[14]) };
+      items.push({ y, x });
+    }
+    if (items.length < 3) return null;
+    for (const axis of ['y', 'x']) {
+      const angles = items.map((i) => Math.round(((i[axis].angle % 360) + 360) % 360)).sort((a, b) => a - b);
+      const radii = items.map((i) => i[axis].radius);
+      const r = radii.reduce((s, v) => s + v, 0) / radii.length;
+      if (new Set(angles).size < 3 || r < 20 || radii.some((v) => Math.abs(v - r) > r * 0.15)) continue;
+      const steps = angles.slice(1).map((a, i) => a - angles[i]).filter((d) => d > 0).sort((a, b) => a - b);
+      return { axis: axis === 'y' ? 'vertical' : 'horizontal', count: items.length, radius: Math.round(r), step: steps.length ? Math.round(steps[Math.floor(steps.length / 2)]) : null };
+    }
+    return null;
+  }
+
+  // Text set around a circle: one rotated element per letter.
+  function letterRing(el) {
+    const kids = [...el.children];
+    if (kids.length < 8 || kids.length > 200) return null;
+    const angles = new Set();
+    for (const k of kids) {
+      if (k.children.length || k.textContent.trim().length > 2) return null;
+      const t = getComputedStyle(k).transform;
+      const m = /^matrix\(([^)]+)\)/.exec(t);
+      if (!m) continue;
+      const [a, b] = m[1].split(',').map(Number);
+      angles.add(Math.round((Math.atan2(b, a) * 180) / Math.PI));
+    }
+    return angles.size >= Math.min(8, kids.length * 0.6) ? { count: kids.length } : null;
+  }
+
+  const LIBRARIES = [[/three(\.module)?(\.min)?\.js|\/three@|three\.core/i, 'Three.js'], [/pixi/i, 'PixiJS'], [/babylon/i, 'Babylon.js'], [/spline/i, 'Spline'], [/lottie|bodymovin/i, 'Lottie'], [/rive/i, 'Rive'], [/\bogl\b/i, 'OGL']];
+  function librariesOnPage() {
+    const srcs = [...document.scripts].map((s) => s.src).join(' ');
+    return LIBRARIES.filter(([re]) => re.test(srcs)).map(([, name]) => name);
+  }
+
+  // Everything big and visual that the measured CSS can't describe, page-wide.
+  // measured: geometry Refboard could read (3D rings, letter rings, curved SVG text);
+  // otherwise only where it is, how big, and that its content couldn't be measured.
+  function unmeasured() {
+    const out = [];
+    const libs = librariesOnPage();
+    const add = (item, el) => {
+      if (out.length >= 10 || out.some((o) => o._el.contains(el) || el.contains(o._el))) return;
+      const r = el.getBoundingClientRect();
+      out.push({ ...item, selector: selectorFor(el), size: { width: Math.round(r.width), height: Math.round(r.height) }, top: Math.round(r.top + scrollY), _el: el });
+    };
+    for (const c of document.querySelectorAll('canvas')) {
+      const r = c.getBoundingClientRect();
+      if (r.width < 240 || r.height < 160 || own(c)) continue;
+      const engine = c.getAttribute('data-engine') || ''; // Three.js labels its canvas
+      add({ kind: 'canvas', measured: false, engine: engine ? engine.split(' ')[0] : libs.find((l) => !/Lottie|Rive/.test(l)) || '' }, c);
+    }
+    for (const v of document.querySelectorAll('video, iframe, lottie-player, dotlottie-player, rive-canvas, spline-viewer, model-viewer')) {
+      const r = v.getBoundingClientRect();
+      if (r.width < 240 || r.height < 160 || own(v)) continue;
+      add({ kind: v.tagName.toLowerCase(), measured: false }, v);
+    }
+    for (const tp of document.querySelectorAll('svg textPath')) {
+      const svg = tp.closest('svg');
+      if (svg && !own(svg)) add({ kind: 'textPath', measured: true, letters: tp.textContent.trim().length }, svg);
+    }
+    let n = 0;
+    for (const el of document.body.querySelectorAll('*')) {
+      if (++n > 8000 || out.length >= 10) break;
+      if (el.childElementCount < 3 || own(el)) continue;
+      const ring = ring3d(el);
+      if (ring) add({ kind: 'ring3d', measured: true, ...ring }, el);
+      else {
+        const letters = letterRing(el);
+        if (letters) add({ kind: 'letterRing', measured: true, ...letters }, el);
+      }
+    }
+    return out;
+  }
+
   window.__refboardScenes = {
+    unmeasured: () => unmeasured().map(({ _el, ...rest }) => rest),
+    unmeasuredIn(el) {
+      return unmeasured().filter((u) => u._el.contains(el) || el.contains(u._el)).map(({ _el, ...rest }) => rest);
+    },
     find() {
       const { scenes, timelines } = find();
       return { scenes: serialize(scenes), timelines };

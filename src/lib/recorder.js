@@ -193,21 +193,34 @@ export function startRecording(stream, rect, viewport, { maxMs = 60000, onLimit,
   tick();
   const limit = setTimeout(() => onLimit?.(), maxMs);
 
-  return {
-    mime,
-    startedAt,
-    // clicks: [{ t, text }] in this recording's time, to keep before/during/after frames.
-    async stop({ clicks = [] } = {}) {
+  // Ends the capture (last frame, end of the video) without the slower work that
+  // follows. Called before Refboard shows anything on the page, so its own
+  // "Saving recording…" message never ends up in the video or the last key frame.
+  let halting = null;
+  let duration = null;
+  const halt = () => {
+    halting ||= (async () => {
       clearTimeout(limit);
       clearInterval(timer);
       tick(); // one last frame
       await busy;
       stopped = true;
-      const duration = Math.round(performance.now() - started);
+      duration = Math.round(performance.now() - started);
       if (recorder.state !== 'inactive') recorder.stop();
       await recorderStopped;
       grabber.close();
       stream.getTracks().forEach((t) => t.stop());
+    })();
+    return halting;
+  };
+
+  return {
+    mime,
+    startedAt,
+    halt,
+    // clicks: [{ t, text }] in this recording's time, to keep before/during/after frames.
+    async stop({ clicks = [] } = {}) {
+      await halt();
       labelClickSteps(candidates, clicks);
       const keys = pickKeyFrames(candidates);
       const frames = await Promise.all(keys.map(async (k) => {

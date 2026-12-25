@@ -6,7 +6,7 @@
 // into .claude/skills/ as a skill. Pure functions, no browser APIs.
 
 import { consolidate } from './generate.js';
-import { siteOf, siteSummary, buildSiteDesignMd, contrast, wcag, fontTokenNames, colorUses, themeLines, themeVarRows, behaviourOf } from './design-md.js';
+import { siteOf, siteSummary, buildSiteDesignMd, contrast, wcag, fontTokenNames, colorUses, themeLines, themeVarRows, behaviourOf, unmeasuredOf } from './design-md.js';
 import { analyzeMotion } from './motion.js';
 import { compareTokens, buildTokensDiffMd } from './token-diff.js';
 import { slug, pinPaths } from './paths.js';
@@ -73,6 +73,14 @@ function behaviourBlocks(pins) {
   return out;
 }
 
+// Special effects of every reference, measured ones first, one per element and site.
+function specialEffects(pins) {
+  const seen = new Map();
+  // One entry per element: a ring you dragged sits at a slightly different place in each capture.
+  for (const p of pins) for (const u of unmeasuredOf(p)) if (!seen.has(`${p.hostname}|${u.key}`)) seen.set(`${p.hostname}|${u.key}`, { ...u, pin: p });
+  return [...seen.values()].sort((a, b) => b.measured - a.measured);
+}
+
 const oneLine = (b) => b.lines.filter((l) => !/^Seen while recording/.test(l)).map((l) => l.replace(/^(Pattern|Length|On screen|On click|On): /, '')).join('; ');
 
 // The picture to look at first: what moves, else the section the notes are about.
@@ -94,16 +102,21 @@ function briefSummary(board, pins, ctx = {}) {
   const takes = main.filter((p) => p.note);
   const ignores = [...new Set(main.map((p) => p.ignore).filter(Boolean))];
   const blocks = behaviourBlocks(main);
+  const special = specialEffects(main);
   const first = openFirst(pins);
   const theme = main.map((p) => siteOf(p)?.theme).find((t) => t?.mode);
   const phones = pins.filter((p) => p.phoneOf);
   const many = (list, fmt) => (list.length > 3 ? `${list.slice(0, 3).map(fmt).join('; ')}; and ${list.length - 3} more (references.md)` : list.map(fmt).join('; '));
   return [
-    `- **Goal:** ${uses.length ? uses.join('; ') : `UI for ${board.name}`}, from ${plural(main.length, 'reference')}.`,
-    `- **Take:** ${takes.length ? many(takes, (p) => `${p.note} _(${p.hostname})_`) : 'no notes yet: see each reference'}`,
+    // The user's own line comes first: it's the most useful thing in the folder.
+    board.brief
+      ? `- **In your words:** ${board.brief}${uses.length ? ` (for ${uses.join('; ')})` : ''}`
+      : `- **Goal:** ${uses.length ? uses.join('; ') : `UI for ${board.name}`}, from ${plural(main.length, 'reference')}.`,
+    takes.length ? `- **Take:** ${many(takes, (p) => `${p.note} _(${p.hostname})_`)}` : board.brief ? null : '- **Take:** no notes: ask the user what to take before you build',
     `- **Ignore:** ${ignores.length ? `${ignores.join('; ')}. Also` : 'Always'} logos, brand names, copy and photos.`,
     blocks.length ? `- **Behaviour:** ${oneLine(blocks[0])}${blocks.length > 1 ? ` (and ${blocks.length - 1} more in DESIGN.md §7)` : ''}` : null,
-    first?.file ? `- **Open first:** ${code(first.file)} (${first.why})${phones.length ? `; phone views (390px) are in \`screenshots/\` too` : ''}` : null,
+    special.length ? `- **Special effects:** ${[special.filter((u) => u.measured).map((u) => u.short).join('; '), special.filter((u) => !u.measured).length ? `couldn't be measured: ${special.filter((u) => !u.measured).map((u) => u.short).join('; ')}, so build ${special.filter((u) => !u.measured).length === 1 ? 'it' : 'them'} from the frames and notes` : ''].filter(Boolean).join('; ')} (DESIGN.md §7)` : null,
+    first?.file ? `- **Open first:** ${code(first.file)} (${first.why})${phones.length ? `; phone views (390px) are in \`screenshots/\` too` : '; there is no phone view, so take small screens from the breakpoints in DESIGN.md §4'}` : null,
     theme ? `- **Theme:** captured ${theme.mode}${theme.otherTheme ? `; the site also has a ${theme.otherTheme} theme. Build ${theme.mode} unless asked` : ''}.` : null,
     ctx.diff ? `- **Your tokens:** ${ctx.diff.counts.same} same, ${ctx.diff.counts.new} new, ${ctx.diff.counts.conflict} conflicting → \`tokens.diff.md\`. Reuse yours; add only the new ones.` : null,
     '- **Trust:** values marked _measured_ were read from the live page; color roles, token names, base units and motion triggers are _guessed_.',
@@ -376,8 +389,13 @@ function motionSection(pins, sites, mt) {
       return !seenHover.has(key) && seenHover.add(key);
     });
   const blocks = behaviourBlocks(pins);
-  if (!recordings.length && !keyframes.length && !mt.durationTokens.length && !hovers.length && !blocks.length) return [];
+  const special = specialEffects(pins);
+  if (!recordings.length && !keyframes.length && !mt.durationTokens.length && !hovers.length && !blocks.length && !special.length) return [];
   const out = ['## 7. Motion & interaction', ''];
+  if (special.length) {
+    out.push('### Special effects and what couldn’t be measured', '', 'Effects that aren’t plain CSS. Where Refboard could read the geometry it’s given; where it couldn’t, the screenshots and key frames are the source.', '');
+    out.push(...special.map((u) => `- ${u.text} _(${u.pin.hostname})_`), '');
+  }
   if (blocks.length) {
     out.push('### Scroll behaviour', '', 'How each section behaves as you scroll and click. Build this structure first; the effects below fill it in.', '');
     for (const b of blocks) {
@@ -419,7 +437,7 @@ function motionSection(pins, sites, mt) {
     for (const a of loops.slice(0, 6)) out.push(`- Looping: ${code(a.name)} on ${code(a.target)}, ${a.duration}ms (${a.host})`);
     if (loops.length) out.push('');
   }
-  out.push('### Motion rules', '', '- Animate `transform` and `opacity` only (plus color for hovers); never animate layout properties like width/top.', '- Wrap every non-essential animation in `@media (prefers-reduced-motion: no-preference)`.', '- Scroll reveals: add a class with an IntersectionObserver (threshold ≈ 0.2) and use the recorded duration, easing and stagger.', '- Reuse the motion tokens above instead of new durations.', '');
+  out.push('### Motion rules', '', '- Animate `transform` and `opacity` only (plus color for hovers); never animate layout properties like width/top. Where the site changes a width or height, the CSS above already rebuilds it with `transform: scale()`.', '- Wrap every non-essential animation in `@media (prefers-reduced-motion: no-preference)`.', '- Scroll reveals: add a class with an IntersectionObserver (threshold ≈ 0.2) and use the recorded duration, easing and stagger.', '- Reuse the motion tokens above instead of new durations.', '');
   return out;
 }
 
@@ -467,7 +485,11 @@ export function buildProjectDesignMd(board, pins, opts = {}) {
   const out = [
     `# ${board.name} — Design System`,
     '',
-    `> Built by Refboard${opts.appVersion ? ` v${opts.appVersion}` : ''} on ${date} from ${plural(pins.length, 'reference')} (${counts.map(([k, n]) => plural(n, KIND_LABEL[k].toLowerCase())).join(', ')}) across ${plural(sites.length || new Set(pins.map((p) => p.hostname)).size, 'site')}. This is the source of truth for UI work in this project: tokens live in \`tokens.css\`, screenshots in \`screenshots/\`, recordings and their key frames in \`recordings/\` and \`frames/\`.`,
+    `> Built by Refboard${opts.appVersion ? ` v${opts.appVersion}` : ''} on ${date} from ${plural(pins.length, 'reference')} (${counts.map(([k, n]) => plural(n, KIND_LABEL[k].toLowerCase())).join(', ')}) across ${plural(sites.length || new Set(pins.map((p) => p.hostname)).size, 'site')}. This is the source of truth for UI work in this project: ${[
+      'tokens live in `tokens.css`',
+      pins.some((p) => filesOf(p).screenshot) && 'screenshots in `screenshots/`',
+      pins.some((p) => p.kind === 'recording') && 'recordings and their key frames in `recordings/` and `frames/`',
+    ].filter(Boolean).join(', ')}.`,
     '',
     '**How to read it:** _measured_ values were read from the live pages; color roles, token names, the spacing base unit and motion triggers are _guessed_ by Refboard. Start with the summary in `PROMPT.md` or `SKILL.md`.',
     '',
@@ -522,7 +544,7 @@ export function buildProjectSkillMd(board, pins, opts = {}) {
       [code('references.md'), 'Each capture: take / ignore / use it for, its files, its scroll behaviour.'],
       [code('tokens.css'), 'CSS variables for every token (`tailwind.theme.css` for Tailwind v4, `tailwind.theme.js` for v3, `tokens.json` for DTCG tools).'],
       opts.diff ? [code('tokens.diff.md'), 'Which of these tokens the project already has (same), lacks (new) or defines differently (conflicts).'] : null,
-      [code('screenshots/'), 'What each saved page or section looks like, plus phone views when there are any.'],
+      pins.some((p) => filesOf(p).screenshot) ? [code('screenshots/'), `What each saved page or section looks like${pins.some((p) => p.phoneOf) ? ', and the phone views' : ''}.`] : null,
       recordings.length ? [code('frames/*/contact-sheet.jpg'), 'Key frames of each recording in one image, numbered with timestamps (and before/during/after for clicks). This is how you see the motion.'] : null,
       recordings.length ? [code('recordings/'), 'The original videos (for humans; you cannot play them).'] : null,
       sites.length && includeSitesFor(sites, opts) ? [code('sites/'), 'The complete measured system of each source site.'] : null,
@@ -603,6 +625,7 @@ export function buildReferencesMd(board, pins, opts = {}) {
       for (const e of m.effects.slice(0, 6)) out.push(`  - ${e.text}`);
     }
     for (const b of behaviourOf(p)) out.push(`- **Scroll behaviour** (\`${b.selector}\`): ${oneLine(b)}`);
+    for (const u of unmeasuredOf(p)) out.push(`- **${u.measured ? 'Special effect' : 'Not measured'}:** ${u.text}`);
     const sys = siteOf(p);
     if (sys?.colors) out.push(`- **Site character:** ${siteSummary(sys)}`);
     if (sys?.theme?.mode && !p.phoneOf) out.push(`- **Theme:** ${themeLines(sys.theme).join(' ').replace(/\*\*/g, '')}`);

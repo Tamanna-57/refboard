@@ -147,12 +147,49 @@ export function describeScenes(data = {}) {
   return blocks;
 }
 
+/* ---------- effects the measurements can't explain ---------- */
+
+const sizeOf = (s) => (s ? `${s.width}×${s.height}` : '');
+const PLAYER = { video: 'a video', iframe: 'another web page', 'lottie-player': 'a Lottie animation', 'dotlottie-player': 'a Lottie animation', 'rive-canvas': 'a Rive animation', 'spline-viewer': 'a Spline 3D scene', 'model-viewer': 'a 3D model' };
+
+// From content/scenes.js unmeasured(): 3D rings and curved text have measured
+// geometry; canvases, videos and players can only be located, so the brief says
+// plainly that they couldn't be measured.
+export function describeUnmeasured(list = []) {
+  return list.map((u) => ({ key: `${u.kind}|${u.selector}`, ...describeOne(u) }));
+}
+
+function describeOne(u) {
+  {
+    const at = Number.isFinite(u.top) && u.top > 200 ? ` about ${u.top.toLocaleString('en-US')}px down the page` : '';
+    if (u.kind === 'ring3d') {
+      return { measured: true, short: `a 3D ring of ${u.count} items (radius ~${u.radius}px${u.step ? `, ${u.step}° apart` : ''})`, text: `A 3D ring of ${u.count} items around the ${u.axis} axis (\`${u.selector}\`)${at}: radius about ${u.radius}px${u.step ? `, ${u.step}° apart` : ''}. Built with CSS 3D transforms: perspective on the parent, rotate${u.axis === 'vertical' ? 'Y' : 'X'}() then translateZ(${u.radius}px) on each item.` };
+    }
+    if (u.kind === 'letterRing') return { measured: true, short: `text set around a circle (${u.count} letters)`, text: `Text set around a circle (\`${u.selector}\`)${at}: ${u.count} letters, each rotated into place.` };
+    if (u.kind === 'textPath') return { measured: true, short: `text on a curved SVG path`, text: `Text on a curved SVG path (\`${u.selector}\`, \`<textPath>\`)${at}, ${u.letters} characters.` };
+    if (u.kind === 'canvas') {
+      return { measured: false, short: `a ${sizeOf(u.size)} <canvas>${u.engine ? ` (${u.engine})` : ''}${at}`, text: `A ${sizeOf(u.size)} \`<canvas>\` (\`${u.selector}\`)${at}, drawn by script${u.engine ? ` (${u.engine})` : ' (WebGL or 2D)'}. **Couldn't be measured:** Refboard can't read what's drawn inside a canvas. Build it from the screenshots, the key frames and the notes.` };
+    }
+    return { measured: false, short: `${PLAYER[u.kind] || `a <${u.kind}>`} (${sizeOf(u.size)})${at}`, text: `${(PLAYER[u.kind] || `A <${u.kind}>`).replace(/^a /, 'A ')} (\`${u.selector}\`, ${sizeOf(u.size)})${at}. **Couldn't be measured:** only its place and size are known; use the screenshots and frames.` };
+  }
+}
+
 /* ---------- triggers ---------- */
+
+const dragText = (d) => {
+  const horiz = Math.abs(d.dx) >= Math.abs(d.dy);
+  const dist = Math.abs(horiz ? d.dx : d.dy);
+  return `${horiz ? (d.dx < 0 ? 'left' : 'right') : d.dy < 0 ? 'up' : 'down'} ${dist}px`;
+};
 
 function triggerFor(t, events, alreadyRunning) {
   if (alreadyRunning) return { type: 'loop', text: 'runs continuously (already playing when recording started)' };
+  // Something that changes while you drag (a ring, a slider) is driven by the drag.
+  const drag = events.find((e) => e.type === 'drag' && t >= e.t - 50 && t <= e.t + (e.ms || 0) + 300);
+  if (drag) return { type: 'drag', text: `while dragging${drag.text ? ` "${drag.text}"` : ''} (${dragText(drag)})`, target: drag.target };
   const before = events.filter((e) => e.t <= t + 50 && t - e.t <= 700).sort((a, b) => b.t - a.t);
-  const hover = before.find((e) => e.type === 'hover');
+  // A hover only counts if the pointer moved: content sliding under a still pointer isn't one.
+  const hover = before.find((e) => e.type === 'hover' && e.moved !== false);
   const click = before.find((e) => e.type === 'click');
   const scroll = before.find((e) => e.type === 'scroll');
   if (click && (!scroll || click.t >= scroll.t)) return { type: 'click', text: `on click${click.text ? ` ("${click.text}")` : ''}`, target: click.target };
@@ -309,15 +346,37 @@ export function analyzeMotion(data) {
 
   const durations = [...new Set(effects.filter((e) => e.durationSource === 'css' && e.duration).map((e) => e.duration))].sort((a, b) => a - b);
   const easings = [...new Set(effects.map((e) => e.easing).filter((x) => x && x !== 'linear'))];
-  const scrolled = (data.scroll || []).length ? Math.abs(data.scroll.at(-1)[2] - data.scroll[0][2]) : 0;
+  const scroll = scrollRange(data);
+  const scrolled = scroll ? scroll.max - scroll.min : 0;
   const triggers = [...new Set(effects.map((e) => e.trigger.type))];
   const behaviour = describeScenes(data);
   const pinned = behaviour.find((b) => b.slides || /pinned/.test(b.lines[0]));
   const sceneText = pinned ? ` Pinned scroll section: ${pinned.length}px${pinned.slides ? `, ${pinned.slides} slides` : ''}.` : '';
+  const drags = events.filter((e) => e.type === 'drag');
+  const dragNote = drags.length ? ` You dragged ${drags.length === 1 ? '' : `${drags.length} times, `}on \`${drags[0].target}\`${drags[0].text ? ` ("${drags[0].text}")` : ''} (${dragText(drags[0])}).` : '';
   const summary = effects.length
-    ? `${effects.length} effect${effects.length === 1 ? '' : 's'} over ${(data.duration / 1000).toFixed(1)}s${scrolled ? `, scrolled ${scrolled}px` : ''}. Triggers: ${triggers.join(', ')}.${sceneText}`
-    : `${behaviour.length ? `No CSS animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s.${sceneText}` : `No animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s.`} The recording and frames show the visual result.`;
-  return { effects: effects.slice(0, 40), durations, easings, summary, scrolled, duration: data.duration, behaviour };
+    ? `${effects.length} effect${effects.length === 1 ? '' : 's'} over ${(data.duration / 1000).toFixed(1)}s${scroll ? `, ${scrollText(scroll)}` : ''}. Triggers: ${triggers.join(', ')}.${sceneText}${dragNote}`
+    : `${behaviour.length ? `No CSS animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s.${sceneText}` : `No animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s.`}${scroll ? ` You ${scrollText(scroll)}.` : ''}${dragNote} The recording and frames show the visual result.`;
+  return { effects: effects.slice(0, 40), durations, easings, summary, scrolled, scroll, duration: data.duration, behaviour, unmeasured: data.unmeasured || [] };
+}
+
+// How far the page (or the element that scrolls) went: { target, from, min, max, to, travelled }.
+// Older recordings only have window samples.
+export function scrollRange(data) {
+  const main = data?.scrollers?.[0];
+  if (main && main.travelled > 0) return main;
+  const ys = (data?.scroll || []).map((s) => s[2]);
+  if (!ys.length || Math.max(...ys) === Math.min(...ys)) return null;
+  return { target: 'page', from: ys[0], min: Math.min(...ys), max: Math.max(...ys), to: ys.at(-1), travelled: null };
+}
+
+const px = (n) => `${Math.round(n).toLocaleString('en-US')}px`;
+// "scrolled down to 3,739px, then back up to 202px"
+export function scrollText(s) {
+  const where = s.target && s.target !== 'page' ? ` inside \`${s.target}\`` : '';
+  const start = s.from > s.min + 40 ? ` from ${px(s.from)}` : s.min > 40 ? ` from ${px(s.min)}` : '';
+  const back = s.to < s.max - 200 ? `, then back up to ${px(s.to)}` : '';
+  return `scrolled down to ${px(s.max)}${start}${where}${back}`;
 }
 
 // "Fades in" and "moves up 40px" on the same elements at the same moment are one
@@ -363,6 +422,31 @@ function cleanSelector(sel, many) {
   return many ? last.replace(/:nth-(child|of-type)\([^)]*\)/g, '') : last;
 }
 
+// Width and height changes are rebuilt with transform: scale(), so the CSS follows
+// the "animate transform and opacity only" rule instead of contradicting it.
+export function layoutToTransform(parts, trigger) {
+  const w = parts.find((p) => p.prop === 'width');
+  const h = parts.find((p) => p.prop === 'height');
+  if (!w && !h) return { parts, note: '', origin: '' };
+  const ratio = (p) => (p && parseFloat(p.from) > 0 && parseFloat(p.to) > 0 ? parseFloat(p.from) / parseFloat(p.to) : 1);
+  const hover = trigger === 'hover';
+  // Hover: at rest it has the "from" size and grows. Otherwise it's styled at its final size and starts scaled.
+  const sx = +(hover ? 1 / ratio(w) : ratio(w)).toFixed(3);
+  const sy = +(hover ? 1 / ratio(h) : ratio(h)).toFixed(3);
+  const scale = sx !== 1 && sy !== 1 ? `scale(${sx}, ${sy})` : sx !== 1 ? `scaleX(${sx})` : `scaleY(${sy})`;
+  const base = w || h;
+  const rest = parts.filter((p) => p.prop !== 'width' && p.prop !== 'height');
+  const t = rest.find((p) => p.prop === 'transform');
+  if (t) {
+    if (hover) t.to = `${t.to && t.to !== 'none' ? `${t.to} ` : ''}${scale}`;
+    else t.from = `${t.from && t.from !== 'none' ? `${t.from} ` : ''}${scale}`;
+  } else {
+    rest.push({ prop: 'transform', from: hover ? 'none' : scale, to: hover ? scale : 'none', duration: base.duration, easing: base.easing });
+  }
+  const measured = [w && `width ${w.from} → ${w.to}`, h && `height ${h.from} → ${h.to}`].filter(Boolean).join(', ');
+  return { parts: rest, note: `/* Measured: ${measured}. Rebuilt with transform: scale() so no layout is animated (see the motion rules). */\n`, origin: `  transform-origin: ${w && !h ? 'left center' : h && !w ? 'center top' : 'left top'};` };
+}
+
 export function cssSnippet(e) {
   const sel = cleanSelector(e.targets[0]?.selector, e.count > 1);
   const easing = e.easing || 'cubic-bezier(0.2, 0.8, 0.2, 1)';
@@ -373,16 +457,18 @@ export function cssSnippet(e) {
     return `@keyframes ${e.name} {\n${frames}\n}\n${sel} {\n  animation: ${e.name} ${e.duration}ms ${easing}${e.delay ? ` ${e.delay}ms` : ''}${e.iterations === 'infinite' ? ' infinite' : ''}${e.direction && e.direction !== 'normal' ? ` ${e.direction}` : ''} both;\n}`;
   }
   if (e.kind === 'scroll-linked') return `/* ${sel} moves relative to the page while scrolling: use position: sticky, or a scroll-driven animation (animation-timeline: scroll()) for parallax. */`;
-  const parts = e.parts || [{ prop: e.properties[0], from: e.from, to: e.to, duration: e.duration, easing: e.easing }];
+  const layout = layoutToTransform((e.parts || [{ prop: e.properties[0], from: e.from, to: e.to, duration: e.duration, easing: e.easing }]).map((p) => ({ ...p })), e.trigger.type);
+  const parts = layout.parts;
   const transition = parts.map((p) => `${p.prop} ${p.duration || e.duration}ms ${p.easing || easing}`).join(',\n              ');
   const decl = (key) => parts.filter((p) => p[key] !== undefined).map((p) => `  ${p.prop}: ${p[key]};`).join('\n');
   const stagger = e.stagger ? `\n${sel} { transition-delay: calc(var(--i) * ${e.stagger}ms); } /* set --i: 0, 1, 2… on each item */` : '';
+  const origin = layout.origin ? `\n${layout.origin}` : '';
   if (e.trigger.type === 'hover') {
     const to = decl('to');
-    return `${sel} {\n  transition: ${transition};\n}\n${sel}:hover {\n${to || '  /* final state: see the contact sheet */'}\n}`;
+    return `${layout.note}${sel} {\n  transition: ${transition};${origin}\n}\n${sel}:hover {\n${to || '  /* final state: see the contact sheet */'}\n}`;
   }
   if (e.trigger.type === 'scroll' || e.trigger.type === 'load') {
-    return `${sel} {\n${decl('from')}\n  transition: ${transition};\n}\n${sel}.is-visible {\n${decl('to')}\n}${stagger}\n/* add .is-visible with an IntersectionObserver${e.trigger.type === 'load' ? ' or right after load' : ''} */`;
+    return `${layout.note}${sel} {\n${decl('from')}\n  transition: ${transition};${origin}\n}\n${sel}.is-visible {\n${decl('to')}\n}${stagger}\n/* add .is-visible with an IntersectionObserver${e.trigger.type === 'load' ? ' or right after load' : ''} */`;
   }
-  return `${sel} {\n  transition: ${transition};\n}`;
+  return `${layout.note}${sel} {\n  transition: ${transition};${origin}\n}`;
 }

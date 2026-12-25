@@ -2,7 +2,7 @@
 // measured on it (pin.site), plus helpers that summarise it for prompts.
 // Pure functions, no browser APIs.
 
-import { describeScenes } from './motion.js';
+import { describeScenes, describeUnmeasured } from './motion.js';
 
 const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const code = (v) => (v === undefined || v === null || v === '' ? '' : `\`${v}\``);
@@ -59,12 +59,21 @@ function familiesByUsage(sys) {
   };
 }
 
-function radiusCharacter(sys) {
-  const r = sys.radius || [];
-  if (!r.length) return 'square corners';
-  const full = r.some((x) => x.full);
-  const biggest = r.filter((x) => !x.full).map((x) => parseFloat(x.value)).sort((a, b) => b - a)[0];
-  return [full && 'pill-shaped controls', biggest && `${biggest}px rounded containers`].filter(Boolean).join(' and ') || 'rounded corners';
+// The shape of the controls comes from the real buttons, not from any fully
+// rounded element (an avatar or a dot used to make square buttons "pill-shaped").
+export function radiusCharacter(sys) {
+  const parts = [];
+  const btn = sys.components?.buttons?.[0];
+  if (btn) {
+    const r = parseFloat(btn.styles?.['border-radius'] ?? '0') || 0;
+    const h = btn.size?.height || 0;
+    parts.push(r >= 999 || (h && r >= h / 2 - 1) ? 'pill-shaped buttons' : r <= 1 ? 'square-cornered buttons' : `${Math.round(r)}px rounded buttons`);
+  }
+  const card = sys.components?.cards?.[0];
+  const containers = card ? parseFloat(card.styles?.['border-radius']) : (sys.radius || []).filter((x) => !x.full).map((x) => parseFloat(x.value)).sort((a, b) => b - a)[0];
+  if (containers) parts.push(`${Math.round(containers)}px rounded containers`);
+  if (!btn && (sys.radius || []).some((x) => x.full)) parts.push('fully rounded small elements');
+  return parts.join(' and ') || (sys.radius?.length ? 'rounded corners' : 'square corners');
 }
 
 /* ---------- what a color is used on, theme, scroll behaviour ---------- */
@@ -99,6 +108,12 @@ export function themeVarRows(theme) {
   if (!v) return [];
   const names = [...new Set([...Object.keys(v.light || {}), ...Object.keys(v.dark || {})])];
   return names.filter((n) => (v.light?.[n] ?? '') !== (v.dark?.[n] ?? '')).slice(0, 30).map((n) => [n, v.light?.[n] ?? '—', v.dark?.[n] ?? '—']);
+}
+
+// Special effects and parts that couldn't be measured, for one reference.
+export function unmeasuredOf(pin) {
+  const list = pin.kind === 'recording' ? pin.motionAnalysis?.unmeasured || pin.motion?.unmeasured : pin.analysis?.unmeasured?.length ? pin.analysis.unmeasured : siteOf(pin)?.unmeasured;
+  return describeUnmeasured(list || []);
 }
 
 // Scroll behaviour blocks for one reference: measured in a recording, else read from the layout.
@@ -220,6 +235,8 @@ export function buildSiteDesignMd(pin, opts = {}) {
     out.push('## Scroll behaviour', '', 'Read from the page layout (a recording also measures it while you scroll).', '');
     for (const b of scenes) out.push(`\`${b.selector}\`${b.title ? ` (${b.title})` : ''}`, '', '```', ...b.lines, '```', '');
   }
+  const special = describeUnmeasured(sys.unmeasured || []);
+  if (special.length) out.push('## Special effects and what couldn’t be measured', '', ...special.map((u) => `- ${u.text}`), '');
   const m = sys.motion || {};
   if (m.durations?.length || m.animations?.length) {
     out.push('## Motion', '');

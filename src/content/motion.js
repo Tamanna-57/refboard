@@ -8,6 +8,7 @@
 // window.__refboardMotion.start(rect) … .stop() → data
 (() => {
   const SAMPLE_MS = 100;
+  const STATE_CLASS = /^(is-|has-)|(^|-)(active|current|selected|visible|hidden|open|opened|closed|show|shown|in-view|inview|animated|loaded)$/i;
   const MAX_ELEMENTS = 160;
   const SAMPLE_BUDGET_MS = 6; // never spend more than this per sample, so the page stays smooth
   const PROPS = ['transform', 'opacity', 'filter', 'clipPath', 'backgroundColor', 'color', 'width', 'height', 'boxShadow', 'borderRadius'];
@@ -20,7 +21,8 @@
         parts.unshift(`${part}#${el.id}`);
         break;
       }
-      const cls = [...el.classList].filter((c) => /^[a-zA-Z][\w-]*$/.test(c) && c.length < 30).slice(0, 2);
+      // State classes (open, is-active…) come and go: the same element must keep one name.
+      const cls = [...el.classList].filter((c) => /^[a-zA-Z][\w-]*$/.test(c) && c.length < 30 && !STATE_CLASS.test(c)).slice(0, 2);
       if (cls.length) part += '.' + cls.join('.');
       parts.unshift(part);
       el = el.parentElement;
@@ -111,20 +113,74 @@
     s.sceneTracker?.sample(t);
   }
 
+  const DRAG_PX = 8;
+  const EVENT_TYPES = ['scroll', 'mouseover', 'click', 'pointerdown', 'pointermove', 'pointerup'];
+  const interesting = (node) => node?.closest?.('a, button, [role=button], input, [class*=card], li, img') || node;
+
+  // Which element scrolls: the page, or an inner container (some sites scroll a
+  // wrapper div, so window.scrollY stays near 0). Keeps how far it went.
+  function trackScroll(e, t) {
+    const target = e.target;
+    const el = target === document || target === document.documentElement || target === document.body || target === window ? null : target;
+    if (el && el.nodeType !== 1) return null;
+    const top = Math.round(el ? el.scrollTop : scrollY);
+    const key = el ? selectorFor(el) : 'page';
+    const sc = (state.scrollers[key] ||= { target: key, from: top, min: top, max: top, last: top, travelled: 0 });
+    sc.travelled += Math.abs(top - sc.last);
+    sc.min = Math.min(sc.min, top);
+    sc.max = Math.max(sc.max, top);
+    sc.last = top;
+    state.lastScrollAt = t;
+    return { key, top };
+  }
+
   function onEvent(e) {
     if (!state) return;
     const t = Math.round(performance.now() - state.t0);
     if (e.type === 'scroll') {
-      if (t - (state.lastScrollEvt || -1000) < 150) return;
+      const at = trackScroll(e, t);
+      if (!at || t - (state.lastScrollEvt || -1000) < 150) return;
       state.lastScrollEvt = t;
-      state.events.push({ t, type: 'scroll', y: Math.round(scrollY) });
+      state.events.push({ t, type: 'scroll', y: at.top, ...(at.key !== 'page' ? { scroller: at.key } : {}) });
       return;
     }
-    const el = e.target?.closest?.('a, button, [role=button], input, [class*=card], li, img') || e.target;
+    if (e.type === 'pointermove') {
+      if (e.movementX || e.movementY) state.lastMoveAt = t;
+      return;
+    }
+    if (e.composedPath?.().some((n) => n.tagName === 'REFBOARD-REC')) return;
+    if (e.type === 'pointerdown') {
+      state.down = { x: e.clientX, y: e.clientY, t, el: e.target };
+      return;
+    }
+    if (e.type === 'pointerup') {
+      // Press, move, release: a drag (on a slider, a ring, a carousel), not a click.
+      const d = state.down;
+      state.down = null;
+      if (!d) return;
+      const dx = Math.round(e.clientX - d.x);
+      const dy = Math.round(e.clientY - d.y);
+      if (Math.hypot(dx, dy) <= DRAG_PX) return;
+      state.lastDragAt = t;
+      const el = interesting(d.el);
+      if (el?.nodeType === 1 && state.events.length < 300) state.events.push({ t: d.t, type: 'drag', target: selectorFor(el), text: label(el), dx, dy, ms: t - d.t });
+      return;
+    }
+    if (e.type === 'click' && t - (state.lastDragAt ?? -1e9) < 100) return; // the click a drag ends with
+    const el = interesting(e.target);
     if (!el || el.nodeType !== 1 || el.closest('refboard-rec')) return;
-    if (e.type === 'mouseover' && state.lastHover === el) return;
-    if (e.type === 'mouseover') state.lastHover = el;
-    if (state.events.length < 300) state.events.push({ t, type: e.type === 'mouseover' ? 'hover' : 'click', target: selectorFor(el), text: label(el) });
+    if (e.type === 'mouseover') {
+      // A hover means the pointer moved onto the element. Content scrolling (or
+      // animating) under a still pointer fires mouseover too, sometimes even before
+      // the scroll event: without real pointer movement it isn't a hover.
+      const moved = t - (state.lastMoveAt ?? -1e9) <= 250;
+      if (!moved) return;
+      if (state.lastHover === el) return;
+      state.lastHover = el;
+      if (state.events.length < 300) state.events.push({ t, type: 'hover', target: selectorFor(el), text: label(el), moved });
+      return;
+    }
+    if (state.events.length < 300) state.events.push({ t, type: 'click', target: selectorFor(el), text: label(el) });
   }
 
   /* ---------- small on-page indicator, kept outside the recorded area ---------- */
@@ -203,6 +259,8 @@
       state = {
         t0: performance.now(), startedAt: Date.now(), rect: box, viewport: { width: innerWidth, height: innerHeight }, url: location.href,
         tracked, seenAnims: new Set(), animations: [], events: [], scroll: [], cursor: 0, lastIndex: 0,
+        // The page's position when recording started, so "down to … from …" is right.
+        scrollers: { page: { target: 'page', from: Math.round(scrollY), min: Math.round(scrollY), max: Math.round(scrollY), last: Math.round(scrollY), travelled: 0 } },
       };
       // Animations already running when recording starts (loops, marquees…)
       for (const a of document.getAnimations()) {
@@ -211,6 +269,7 @@
         if (target && !target.closest?.('refboard-picker, refboard-rec')) state.animations.push({ ...animationInfo(a, state.t0), seenAt: 0, alreadyRunning: true });
       }
       // Pinned, scroll-driven sections and what clicks open (src/content/scenes.js).
+      state.unmeasured = window.__refboardScenes?.unmeasured() || [];
       const live = window.__refboardScenes?.findLive();
       if (live) {
         state.sceneTracker = window.__refboardScenes.tracker(live.scenes);
@@ -218,7 +277,7 @@
         state.clicks = window.__refboardScenes.watchClicks();
       }
       state.timer = setInterval(sample, SAMPLE_MS);
-      for (const type of ['scroll', 'mouseover', 'click']) window.addEventListener(type, onEvent, { capture: true, passive: true });
+      for (const type of EVENT_TYPES) window.addEventListener(type, onEvent, { capture: true, passive: true });
       state.stopIndicator = indicator(box, () => chrome.runtime.sendMessage({ type: 'recStop' }), shortcut);
     },
 
@@ -228,7 +287,7 @@
       state = null;
       clearInterval(s.timer);
       s.stopIndicator?.();
-      for (const type of ['scroll', 'mouseover', 'click']) window.removeEventListener(type, onEvent, { capture: true });
+      for (const type of EVENT_TYPES) window.removeEventListener(type, onEvent, { capture: true });
       const changes = [];
       const moved = new Map(); // element → vertical page-position change
       const transformed = new Set(s.tracked.filter((r) => r.series.transform).map((r) => r.el));
@@ -269,9 +328,13 @@
         changes: changes.slice(0, 300),
         events: s.events,
         scroll: s.scroll.filter((_, i) => i % 3 === 0),
+        // Every element that scrolled, the one that moved most first.
+        scrollers: Object.values(s.scrollers).sort((a, b) => b.travelled - a.travelled).slice(0, 3).map(({ last, ...sc }) => ({ ...sc, to: last })),
         scenes: s.sceneTracker?.result() || [],
         timelines: s.timelines || [],
         reveals: s.clicks?.stop() || [],
+        // Canvases, 3D rings, curved text…: what the measurements can't explain.
+        unmeasured: [...new Map([...(s.unmeasured || []), ...(window.__refboardScenes?.unmeasured() || [])].map((u) => [u.selector, u])).values()],
       };
     },
 

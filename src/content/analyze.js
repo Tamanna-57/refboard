@@ -871,6 +871,7 @@
     const system = { ...scan(document.body), ...sheetInfo() };
     system.theme = themeInfo(system.colors);
     system.scrollScenes = window.__refboardScenes?.find() || null;
+    system.unmeasured = window.__refboardScenes?.unmeasured() || [];
     siteCache = { url: location.href, at: performance.now(), system };
     return system;
   }
@@ -891,6 +892,7 @@
           system,
           cssVars: site().cssVars,
           scrollScenes: window.__refboardScenes?.relatedTo(el) || null,
+          unmeasured: window.__refboardScenes?.unmeasuredIn(el) || [],
           html: htmlSnippet(el),
         },
       };
