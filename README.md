@@ -19,14 +19,23 @@ A screenshot shows a "blue-ish pill button". Refboard records `#22864a`, a radiu
 
 ## Install
 
-1. Download this repo (**Code → Download ZIP**, then unzip) or clone it. A packed ZIP is also on the [Releases](../../releases) page when one is published.
+1. Download this repo: **Code → Download ZIP**, then unzip it. You get a folder called `refboard-main` with `manifest.json` inside. (Or clone the repo.)
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and choose the `refboard` folder (the one with `manifest.json`).
-4. Pin the Refboard icon to the toolbar.
+3. Click **Load unpacked** and choose that folder (the one with `manifest.json` directly inside it).
+4. Pin the Refboard icon to the toolbar. Its popup shows the version you're running.
 
 Requires Chrome 116 or newer. There's no build step and nothing to install: it's plain JavaScript. It should also work in other Chromium browsers (Edge, Brave, Arc), but it's only tested in Chrome.
 
-**Updating:** replace the folder (or `git pull`), then click **Reload** on Refboard's card in `chrome://extensions`. Your saved references are kept.
+### Updating to a new version
+
+Your references stay in Chrome, tied to the folder Refboard is loaded from, so update **that same folder**:
+
+1. Download the new ZIP and unzip it (or `git pull` in your clone).
+2. Copy everything from the new folder **into your existing Refboard folder** and choose **Replace**. Not sure which folder that is? `chrome://extensions` → Refboard → **Details** → *Source*.
+3. In `chrome://extensions`, click the **Reload ↻** arrow on Refboard's card. Until you do, Chrome keeps running the old version, even with the new files on disk.
+4. Reload the websites you capture from (Ctrl+R).
+
+Check the popup shows the new version number, and that exports start with "Made with Refboard v…" and that number. Don't click **Remove** to update: it deletes the references saved in Chrome. Don't load a second copy from another folder either: it starts empty and fights over the shortcuts.
 
 ## Capture while browsing
 
