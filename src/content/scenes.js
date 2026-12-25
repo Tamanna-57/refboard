@@ -253,9 +253,10 @@
           for (const el of overlays(0.02)) if (!before.has(el) && !early.has(el)) early.set(el, snap(el));
         }, ms));
       }
-      job.finish = () => {
-        pending.delete(job);
-        job.timers.forEach(clearTimeout);
+      const clickedAt = performance.now();
+      // final: watching stopped, so decide now. Otherwise, if nothing has come in
+      // yet (a slow page or machine), look again a little later, for up to 3s.
+      job.finish = (final = false) => {
         const now = overlays().filter((el) => !before.has(el));
         const areaOf = (x) => x.getBoundingClientRect().width * x.getBoundingClientRect().height;
         // A sheet usually comes with a full-screen backdrop: the panel is the
@@ -265,6 +266,12 @@
         // a slide that happened to change at the same moment is not what the click opened.
         const rank = (x) => (x.tagName === 'DIALOG' || x.getAttribute('role') === 'dialog' || x.getAttribute('aria-modal') === 'true' ? 2 : 0) + (getComputedStyle(x).position === 'fixed' ? 1 : 0);
         const el = (panels.length ? panels : now).sort((a, b) => rank(b) - rank(a) || areaOf(b) - areaOf(a))[0];
+        if (!el && !final && performance.now() - clickedAt < 3000) {
+          job.timers.push(setTimeout(() => job.finish(), 400));
+          return;
+        }
+        pending.delete(job);
+        job.timers.forEach(clearTimeout);
         if (!el) return;
         const r = el.getBoundingClientRect();
         const wide = r.width >= innerWidth * 0.6;
@@ -293,14 +300,14 @@
         });
       };
       pending.add(job);
-      job.timers.push(setTimeout(job.finish, 900));
+      job.timers.push(setTimeout(() => job.finish(), 900));
     };
     document.addEventListener('click', onClick, true);
     return {
       stop() {
         document.removeEventListener('click', onClick, true);
         // Stopped right after a click: look now rather than lose it.
-        for (const job of [...pending]) job.finish();
+        for (const job of [...pending]) job.finish(true);
         return reveals;
       },
     };
