@@ -84,6 +84,9 @@ try {
   check(p.theme?.mode === 'light' && p.theme.otherTheme === 'dark' && p.theme.toggle && p.theme.vars.dark['--bg'] === '#0b0d14', 'light theme captured, dark theme and toggle found', JSON.stringify(p.theme));
   const sc = p.scrollScenes?.scenes?.[0];
   check(sc && sc.length === 6300 && sc.slides === 10 && sc.progress?.kind === 'dashes' && /one at a time/.test(sc.layout), 'pinned scroll section: 6300px, 10 slides, progress dashes', JSON.stringify(sc));
+  // Chrome pauses animations and slows timers in a background tab: the tab you
+  // record is always the one in front, so make sure this one is too.
+  await scroll.bringToFront();
   await scroll.evaluate(() => scrollTo({ top: document.querySelector('.work-track').offsetTop + 1300, behavior: 'instant' }));
   await scroll.waitForTimeout(600);
   await run(() => {
@@ -97,7 +100,7 @@ try {
   await scroll.waitForTimeout(200);
   const reveals = await run(() => window.__clicks.stop());
   const clickStats = await run(() => window.__clicks.stats());
-  const sheetState = await scroll.evaluate(() => { const el = document.querySelector('.sheet'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
+  const sheetState = await scroll.evaluate(() => { const el = document.querySelector('.sheet'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, visibility: document.visibilityState }; });
   check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify({ reveals, sheetState, clickStats }));
   await scroll.close();
 
