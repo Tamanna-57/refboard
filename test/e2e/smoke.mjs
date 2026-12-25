@@ -96,8 +96,9 @@ try {
   await scroll.waitForFunction(() => Math.abs(document.querySelector('.sheet').getBoundingClientRect().bottom - innerHeight) < 2, null, { timeout: 10000 });
   await scroll.waitForTimeout(200);
   const reveals = await run(() => window.__clicks.stop());
+  const clickStats = await run(() => window.__clicks.stats());
   const sheetState = await scroll.evaluate(() => { const el = document.querySelector('.sheet'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
-  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify({ reveals, sheetState }));
+  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify({ reveals, sheetState, clickStats }));
   await scroll.close();
 
   // Saving, as the popup does.

@@ -237,7 +237,17 @@
     const reveals = [];
     const pending = new Set(); // clicks whose result isn't in yet
     const t0 = performance.now();
+    // What the watcher saw (for tests and debugging): clicks, looks, layers, errors.
+    const stats = { clicks: 0, looks: 0, before: null, found: null, errors: [] };
+    const guarded = (fn) => () => {
+      try {
+        fn();
+      } catch (err) {
+        stats.errors.push(String(err));
+      }
+    };
     const onClick = (e) => {
+      stats.clicks++;
       if (reveals.length >= 10 || own(e.target)) return;
       const target = e.target.closest?.('a, button, [role=button], summary, [onclick], [data-action]') || e.target;
       const before = new Set(overlays());
@@ -249,15 +259,18 @@
       const early = new Map(overlays(0).filter((el) => !before.has(el)).map((el) => [el, snap(el)]));
       const job = { timers: [] };
       for (const ms of [60, 160, 300]) {
-        job.timers.push(setTimeout(() => {
+        job.timers.push(setTimeout(guarded(() => {
           for (const el of overlays(0.02)) if (!before.has(el) && !early.has(el)) early.set(el, snap(el));
-        }, ms));
+        }), ms));
       }
       const clickedAt = performance.now();
       // final: watching stopped, so decide now. Otherwise, if nothing has come in
       // yet (a slow page or machine), look again a little later, for up to 3s.
       job.finish = (final = false) => {
+        stats.looks++;
+        stats.before = before.size;
         const now = overlays().filter((el) => !before.has(el));
+        stats.found = now.length;
         const areaOf = (x) => x.getBoundingClientRect().width * x.getBoundingClientRect().height;
         // A sheet usually comes with a full-screen backdrop: the panel is the
         // biggest new layer that doesn't cover the whole screen.
@@ -267,7 +280,7 @@
         const rank = (x) => (x.tagName === 'DIALOG' || x.getAttribute('role') === 'dialog' || x.getAttribute('aria-modal') === 'true' ? 2 : 0) + (getComputedStyle(x).position === 'fixed' ? 1 : 0);
         const el = (panels.length ? panels : now).sort((a, b) => rank(b) - rank(a) || areaOf(b) - areaOf(a))[0];
         if (!el && !final && performance.now() - clickedAt < 3000) {
-          job.timers.push(setTimeout(() => job.finish(), 400));
+          job.timers.push(setTimeout(guarded(() => job.finish()), 400));
           return;
         }
         pending.delete(job);
@@ -300,16 +313,30 @@
         });
       };
       pending.add(job);
-      job.timers.push(setTimeout(() => job.finish(), 900));
+      job.timers.push(setTimeout(guarded(() => job.finish()), 900));
     };
-    document.addEventListener('click', onClick, true);
+    const safe = (e) => {
+      try {
+        onClick(e);
+      } catch (err) {
+        stats.errors.push(String(err));
+      }
+    };
+    document.addEventListener('click', safe, true);
     return {
       stop() {
-        document.removeEventListener('click', onClick, true);
+        document.removeEventListener('click', safe, true);
         // Stopped right after a click: look now rather than lose it.
-        for (const job of [...pending]) job.finish(true);
+        for (const job of [...pending]) {
+          try {
+            job.finish(true);
+          } catch (err) {
+            stats.errors.push(String(err));
+          }
+        }
         return reveals;
       },
+      stats: () => ({ ...stats, pending: pending.size }),
     };
   }
 
