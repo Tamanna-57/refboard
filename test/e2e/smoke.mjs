@@ -84,6 +84,9 @@ try {
   check(p.theme?.mode === 'light' && p.theme.otherTheme === 'dark' && p.theme.toggle && p.theme.vars.dark['--bg'] === '#0b0d14', 'light theme captured, dark theme and toggle found', JSON.stringify(p.theme));
   const sc = p.scrollScenes?.scenes?.[0];
   check(sc && sc.length === 6300 && sc.slides === 10 && sc.progress?.kind === 'dashes' && /one at a time/.test(sc.layout), 'pinned scroll section: 6300px, 10 slides, progress dashes', JSON.stringify(sc));
+  // Chrome pauses animations and slows timers in a background tab: the tab you
+  // record is always the one in front, so make sure this one is too.
+  await scroll.bringToFront();
   await scroll.evaluate(() => scrollTo({ top: document.querySelector('.work-track').offsetTop + 1300, behavior: 'instant' }));
   await scroll.waitForTimeout(600);
   await run(() => {
@@ -96,8 +99,53 @@ try {
   await scroll.waitForFunction(() => Math.abs(document.querySelector('.sheet').getBoundingClientRect().bottom - innerHeight) < 2, null, { timeout: 10000 });
   await scroll.waitForTimeout(200);
   const reveals = await run(() => window.__clicks.stop());
-  const sheetState = await scroll.evaluate(() => { const el = document.querySelector('.sheet'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
-  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify({ reveals, sheetState }));
+  const clickStats = await run(() => window.__clicks.stats());
+  const sheetState = await scroll.evaluate(() => { const el = document.querySelector('.sheet'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, visibility: document.visibilityState }; });
+  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify({ reveals, sheetState, clickStats }));
+  // Effects the CSS can't explain: measured where possible, otherwise named as not measured.
+  const fx = p.unmeasured || [];
+  const ring = fx.find((u) => u.kind === 'ring3d');
+  check(ring?.count === 10 && ring.radius === 420 && ring.step === 36 && ring.axis === 'vertical', 'a 3D ring is measured: 10 items, 420px radius, 36° apart', JSON.stringify(fx));
+  check(fx.some((u) => u.kind === 'letterRing' && u.count >= 20), 'text set around a circle is found', JSON.stringify(fx));
+  check(fx.some((u) => u.kind === 'canvas' && u.measured === false && u.engine === 'three.js'), 'a Three.js canvas is named as not measured', JSON.stringify(fx));
+
+  // What you did while recording: how far you scrolled, a drag (not a click), no fake hovers.
+  await scroll.evaluate(() => {
+    document.querySelector('.sheet').classList.remove('open');
+    scrollTo({ top: 0, behavior: 'instant' });
+  });
+  await sw.evaluate((id) => chrome.scripting.executeScript({ target: { tabId: id }, files: ['src/content/ui-theme.js', 'src/content/motion.js'] }), scrollTab);
+  await run(() => {
+    window.__refboardMotion.start({ x: 0, y: 0, width: 1280, height: 800 });
+    return true;
+  });
+  // First drag the ring, then scroll down about 3,000px and back up with the pointer still.
+  await scroll.evaluate(() => document.querySelector('.ring-stage').scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await scroll.waitForTimeout(400);
+  const stage = await scroll.locator('.ring-stage').boundingBox();
+  await scroll.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  await scroll.mouse.down();
+  for (let i = 1; i <= 10; i++) await scroll.mouse.move(stage.x + stage.width / 2 - i * 30, stage.y + stage.height / 2);
+  await scroll.mouse.up();
+  await scroll.waitForTimeout(300);
+  await scroll.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await scroll.waitForTimeout(700);
+  for (let i = 0; i < 15; i++) {
+    await scroll.mouse.wheel(0, 200); // the pointer stays still while the page scrolls under it
+    await scroll.waitForTimeout(60);
+  }
+  await scroll.waitForTimeout(900);
+  for (let i = 0; i < 14; i++) {
+    await scroll.mouse.wheel(0, -200);
+    await scroll.waitForTimeout(60);
+  }
+  await scroll.waitForTimeout(900);
+  const motion = await run(() => window.__refboardMotion.stop());
+  const main = motion.scrollers?.[0];
+  check(main && main.max >= 2500 && main.to < main.max - 1000, 'scrolling down and back up keeps how far you went', JSON.stringify(motion.scrollers));
+  const drag = motion.events.find((e) => e.type === 'drag');
+  check(drag && drag.dx <= -250 && !motion.events.some((e) => e.type === 'click'), 'dragging the ring is a drag, not a click', JSON.stringify(motion.events.filter((e) => e.type !== 'scroll')));
+  check(!motion.events.some((e) => e.type === 'hover' && e.moved === false), 'content scrolling under a still pointer is not a hover', JSON.stringify(motion.events.filter((e) => e.type === 'hover')));
   await scroll.close();
 
   // Saving, as the popup does.
@@ -107,6 +155,8 @@ try {
   await page.bringToFront();
   await page.waitForTimeout(1000); // let the tab paint before the first screenshot
   const send = (msg) => board.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+  const summary = await board.evaluate(async (d) => (await import('../lib/motion.js')).analyzeMotion(d).summary, motion);
+  check(/scrolled down to [\d,]+px, then back up to/.test(summary) && /You dragged on/.test(summary), 'the motion summary says how far you scrolled and that you dragged', summary);
   const saved = [];
   for (let i = 0; i < 3; i++) saved.push(await send({ type: 'savePage', tabId, windowId, fields: { board: i === 0 ? '__new' : 'inbox' } }));
   check(saved.every((r) => r.ok), 'three screenshots in a row are all saved', JSON.stringify(saved));
@@ -169,6 +219,13 @@ try {
   const skill = await board.$eval('#generator .output', (t) => t.value);
   const description = skill.match(/^description: (.*)$/m)?.[1] || '';
   check(description.startsWith('"') && JSON.parse(description).includes('Client: Acme #2'), 'SKILL.md description is quoted', description);
+
+  // No reference has a note: Download ZIP asks for one line first.
+  await board.click('#generator [data-act=zip]');
+  const asked = await board.$eval('#export-error', (e) => (e.hidden ? '' : e.textContent));
+  check(/Add one line first/.test(asked), 'Export asks for one line when no reference has a note', asked);
+  await board.fill('#generator [name=brief]', 'copy the card layout, ignore the colors');
+  check(/In your words:\*\* copy the card layout, ignore the colors/.test(await board.$eval('#generator .output', (t) => t.value)) || (await board.click('#generator [data-tab="PROMPT.md"]'), /In your words:\*\* copy the card layout/.test(await board.$eval('#generator .output', (t) => t.value))), 'the one line leads the brief', await board.$eval('#generator .output', (t) => t.value.slice(0, 300)));
 
   // Share: the exported ZIP brings the references back on another board.
   const zip = await board.evaluate(() => new Promise((resolve) => {

@@ -166,3 +166,21 @@ $('#page-form').onsubmit = async (e) => {
 };
 
 await renderProjects();
+
+// "Phone view too": the same setting as on the board. It needs access to sites,
+// which Chrome only lets an extension ask for on a click like this one.
+const phoneToggle = $('#phone-view');
+(async () => {
+  const { phoneView } = await chrome.storage.local.get('phoneView');
+  phoneToggle.checked = !!phoneView && (await chrome.permissions.contains({ origins: ['<all_urls>'] }));
+})();
+phoneToggle.addEventListener('change', async () => {
+  if (!phoneToggle.checked) {
+    await chrome.storage.local.set({ phoneView: false });
+    await chrome.permissions.remove({ origins: ['<all_urls>'] }).catch(() => {});
+    return;
+  }
+  const granted = await chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false);
+  phoneToggle.checked = granted;
+  await chrome.storage.local.set({ phoneView: granted });
+});

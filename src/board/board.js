@@ -6,6 +6,9 @@ import { createZip, dataUrlToBytes } from '../lib/zip.js';
 import { getRoot, setRoot, folderStatus, requestAccess, writeProjectFiles } from '../lib/fsstore.js';
 import { downloadFiles, downloadPath, mimeFor, ROOT } from '../lib/downloads.js';
 import { buildProjectFiles, motionWithoutRecording } from '../lib/project-docs.js';
+
+// Stamped into every generated file, so anyone can tell which Refboard made an export.
+const APP_VERSION = chrome.runtime.getManifest().version;
 import { analyzeMotion } from '../lib/motion.js';
 import { readZip } from '../lib/unzip.js';
 import { projectsInZip, projectsInFolder, importProject } from '../lib/share.js';
@@ -209,7 +212,7 @@ function ask({ title, text = '', input = null, confirm = 'OK', danger = false })
     <form method="dialog" class="ask">
       <h2 id="ask-title">${esc(title)}</h2>
       ${text ? `<p>${esc(text)}</p>` : ''}
-      ${input ? `<label class="field"><span>${esc(input.label)}</span><input class="input" name="value" value="${esc(input.value || '')}" required maxlength="80" autocomplete="off"></label>` : ''}
+      ${input ? `<label class="field"><span>${esc(input.label)}</span><input class="input" name="value" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" required maxlength="${input.max || 80}" autocomplete="off"></label>` : ''}
       <div class="ask-actions">
         <button type="button" class="btn" data-cancel>Cancel</button>
         <button class="btn ${danger ? 'danger-fill' : 'primary'}" value="ok">${esc(confirm)}</button>
@@ -547,9 +550,20 @@ $('.toolbar').addEventListener('click', async (e) => {
 });
 
 $('#build').onclick = async () => {
-  const board = state.boards.find((b) => b.id === state.board);
+  let board = state.boards.find((b) => b.id === state.board);
   if (!board) return;
   if (state.mode === 'folder' && !(await ensureFolder())) return toast('Reconnect the folder first, or use Export');
+  if (!board.brief && !state.pins.some((x) => x.boardId === board.id && !x.phoneOf && x.note?.trim())) {
+    const line = await ask({
+      title: 'One line for Claude',
+      text: 'None of these references has a note. What should Claude take from them, and what should it ignore?',
+      input: { label: 'In one line', placeholder: 'e.g. copy the ring and the wipe, ignore the colours', max: 300 },
+      confirm: 'Build',
+    });
+    if (!line) return;
+    await db.updateBoard(board, { brief: line });
+    board = { ...board, brief: line };
+  }
   if (!(await okWithoutRecordings(state.pins.filter((x) => x.boardId === board.id), 'Build anyway'))) return;
   const btn = $('#build');
   btn.disabled = true;
@@ -557,7 +571,7 @@ $('#build').onclick = async () => {
   try {
     for (const p of state.pins.filter((x) => x.boardId === board.id && x.synced !== true)) await persist(p.id);
     const pins = (await db.listPins()).filter((p) => p.boardId === board.id);
-    const files = buildProjectFiles(board, pins);
+    const files = buildProjectFiles(board, pins, { appVersion: APP_VERSION });
     if (state.mode === 'folder') {
       await writeProjectFiles(board, files);
     } else {
@@ -980,11 +994,13 @@ function openExport(pins) {
     </div>
     <div class="modal-body">
       <div class="gen-options">
-        <label class="field project"><span>Project name</span><input class="input" name="project" placeholder="e.g. Acme dashboard" value="${esc(oneBoard && oneBoard.id !== db.DEFAULT_BOARD.id ? oneBoard.name : '')}"></label>
+        <label class="field project"><span>Project name</span><input class="input" name="project" placeholder="e.g. Portfolio work section" value="${esc(oneBoard && oneBoard.id !== db.DEFAULT_BOARD.id ? oneBoard.name : '')}"></label>
+        <label class="field brief"><span>In one line: what should Claude take, and what should it ignore?</span><input class="input" name="brief" maxlength="300" placeholder="e.g. copy the ring and the wipe, ignore the colours" value="${esc(oneBoard?.brief || '')}"></label>
+        <p class="field-error" id="export-error" role="alert" hidden></p>
         <label class="check-label"><input type="checkbox" name="site" ${new Set(pins.filter((p) => !p.phoneOf).map((p) => p.hostname)).size > 1 ? 'checked' : ''}> Each site's full design system <small>(with one site it repeats DESIGN.md)</small></label>
         <label class="check-label"><input type="checkbox" name="html" ${hasHtml ? '' : 'disabled'}> HTML of picked sections</label>
         <label class="check-label"><input type="checkbox" name="designmd" ${hasDesignMd ? 'checked' : 'disabled'}> Attached DESIGN.md files</label>
-        <label class="check-label"><input type="checkbox" name="videos" ${recordings.length ? '' : 'disabled'}> Videos${recordings.length ? ` (${plural(recordings.length, 'recording')}, bigger ZIP)` : ''}</label>
+        <label class="check-label"><input type="checkbox" name="videos" ${recordings.length ? 'checked' : 'disabled'}> Videos${recordings.length ? ` (${plural(recordings.length, 'recording')}, bigger ZIP)` : ''}</label>
       </div>
       <div class="tab-bar">
         <div class="tabs" role="tablist" aria-label="Files">
@@ -1015,11 +1031,13 @@ function openExport(pins) {
     includeSites: $('[name=site]', dlg).checked,
     includeDesignMd: $('[name=designmd]', dlg).checked,
     includeVideos: $('[name=videos]', dlg).checked,
+    brief: $('[name=brief]', dlg).value.trim(),
+    appVersion: APP_VERSION,
   });
   // One project keeps its id, so a teammate who imports it again gets the same project.
   const exportBoard = (o) => {
     const name = o.project || oneBoard?.name || 'References';
-    return { id: oneBoard?.id || `shared-${slug(name, 40)}`, name, folder: oneBoard?.folder || name, createdAt: oneBoard?.createdAt || Date.now() };
+    return { id: oneBoard?.id || `shared-${slug(name, 40)}`, name, folder: oneBoard?.folder || name, createdAt: oneBoard?.createdAt || Date.now(), brief: o.brief, ownTokens: oneBoard?.ownTokens };
   };
   const zipFolder = (board) => slug(board.name, 40);
   // File names inside the ZIP come from the pins themselves, not from wherever they were written.
@@ -1060,6 +1078,18 @@ function openExport(pins) {
     if (act === 'md') download(tab, output.value, tab.endsWith('.css') ? 'text/css' : 'text/markdown');
     if (act === 'zip') {
       const btn = e.target.closest('[data-act]');
+      // Claude needs to know what you want: one line, if no reference has a note.
+      const o0 = opts();
+      const err = $('#export-error', dlg);
+      const fail = (field, text) => {
+        err.hidden = false;
+        err.textContent = text;
+        $(`[name=${field}]`, dlg).focus();
+      };
+      if (!exportPins().some((p) => !p.phoneOf && p.note?.trim()) && !o0.brief) return fail('brief', 'Add one line first: what should Claude take from these references, and what should it ignore? None of them has a note.');
+      if (!o0.project && (!oneBoard || oneBoard.id === db.DEFAULT_BOARD.id)) return fail('project', 'Give the project a name: it becomes the folder name and the title of the brief.');
+      err.hidden = true;
+      if (oneBoard && oneBoard.id !== db.DEFAULT_BOARD.id && o0.brief !== (oneBoard.brief || '')) await db.updateBoard(oneBoard, { brief: o0.brief });
       if (!(await okWithoutRecordings(exportPins(), 'Download anyway'))) return;
       btn.disabled = true;
       try {

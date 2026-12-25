@@ -39,6 +39,12 @@ const handlers = {
     return { ok: true };
   },
 
+  // Stop capturing now; recStop does the rest (key frames, analysis, saving).
+  async recHalt() {
+    await session?.recording.halt();
+    return { ok: !!session };
+  },
+
   async recStop({ motion, note }) {
     if (!session) throw new Error('No recording is running.');
     const { recording, meta, rect } = session;

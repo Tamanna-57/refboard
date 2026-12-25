@@ -2,7 +2,8 @@
 <!-- Test page for the smoke test: a pinned, scroll-driven work section (10 slides
      over 6300px, progress dashes, "Open" raises a sheet), amber buttons next to one
      big blue card (the primary color must come from the buttons), and a light theme
-     with a dark one available. -->
+     with a dark one available. Also effects the CSS can't fully explain: a draggable
+     3D ring of 10 cards, text set around a circle, and a canvas drawn by script. -->
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -33,6 +34,12 @@
   .sheet { position: fixed; left: 0; right: 0; bottom: 0; height: 70vh; background: #fff; color: #16140e; transform: translateY(100%); transition: transform .5s cubic-bezier(.22, 1, .36, 1); border-radius: 17px 17px 0 0; padding: 40px; box-sizing: border-box; box-shadow: 0 -20px 60px rgba(0, 0, 0, .2); }
   .sheet.open { transform: none; }
   footer { height: 600px; padding: 40px; }
+  .ring-stage { position: relative; height: 640px; perspective: 1400px; display: grid; place-items: center; cursor: grab; touch-action: none; }
+  .ring { position: relative; width: 220px; height: 280px; transform-style: preserve-3d; transform: rotateY(var(--turn, 0deg)); }
+  .ring-item { position: absolute; inset: 0; background: #fff; border: 1px solid #16140e22; border-radius: 12px; }
+  .badge { position: absolute; left: 60px; top: 60px; width: 160px; height: 160px; }
+  .badge span { position: absolute; left: 76px; top: 0; height: 80px; transform-origin: 4px 80px; font: 600 13px system-ui; }
+  canvas.glow { display: block; margin: 40px; width: 640px; height: 360px; }
 </style>
 </head>
 <body>
@@ -53,6 +60,8 @@
       <div class="dashes"></div>
     </div>
   </section>
+  <section class="ring-stage" aria-label="Project ring"><div class="ring"></div><div class="badge"></div></section>
+  <canvas class="glow" width="640" height="360" data-engine="three.js r160"></canvas>
   <div class="sheet" role="dialog" aria-label="Project details"><h2>Project details</h2><button class="close">Close</button></div>
   <footer>Footer</footer>
 <script>
@@ -75,6 +84,19 @@
     if (e.target.closest('.open')) sheet.classList.add('open');
     if (e.target.closest('.close')) sheet.classList.remove('open');
   });
+  // The ring: 10 cards around the vertical axis; drag to turn it.
+  const ring = document.querySelector('.ring');
+  for (let i = 0; i < 10; i++) ring.insertAdjacentHTML('beforeend', `<div class="ring-item" style="transform: rotateY(${i * 36}deg) translateZ(420px)"></div>`);
+  const badge = document.querySelector('.badge');
+  [...'DRAG TO EXPLORE · WORK · '].forEach((ch, i) => badge.insertAdjacentHTML('beforeend', `<span style="transform: rotate(${i * 15}deg)">${ch === ' ' ? '&nbsp;' : ch}</span>`));
+  let turn = 0;
+  let from = null;
+  const stage = document.querySelector('.ring-stage');
+  stage.addEventListener('pointerdown', (e) => (from = { x: e.clientX, turn }));
+  addEventListener('pointermove', (e) => { if (from) { turn = from.turn + (e.clientX - from.x) * 0.3; ring.style.setProperty('--turn', `${turn}deg`); } });
+  addEventListener('pointerup', () => (from = null));
+  const g = document.querySelector('canvas.glow').getContext('2d');
+  g.fillStyle = '#16140e'; g.fillRect(0, 0, 640, 360); g.fillStyle = '#f3b44a'; g.beginPath(); g.arc(320, 180, 120, 0, Math.PI * 2); g.fill();
   document.querySelector('.theme').onclick = () => {
     const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     document.documentElement.dataset.theme = next;

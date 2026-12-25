@@ -391,6 +391,17 @@
     showPanel(data, shot, rectNow);
   }
 
+  // Motion needs room: picking a line of text would record a 27px strip. Below
+  // 320×240, use the nearest block around it that's big enough, else the screen.
+  function roomyArea(r, el) {
+    if (r.width >= 320 && r.height >= 240) return r;
+    for (let n = el?.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+      const b = n.getBoundingClientRect();
+      if (b.width >= 320 && b.height >= 240) return b;
+    }
+    return new DOMRect(0, 0, innerWidth, innerHeight);
+  }
+
   // Record mode: hand the chosen area to the background worker and get out of the way.
   // Errors are shown by the background as a toast.
   async function startRecordingArea(r, title) {
@@ -411,17 +422,20 @@
   }
 
   function pickElement(el) {
-    if (MODE === 'record') return startRecordingArea(el.getBoundingClientRect(), describe(el)[0]);
-    capture(el.getBoundingClientRect(), () => window.__refboardAnalyze.element(el), () => el.getBoundingClientRect());
+    if (MODE === 'record') return startRecordingArea(roomyArea(el.getBoundingClientRect(), el), describe(el)[0]);
+    const rectNow = () => el.getBoundingClientRect();
+    rectNow.el = el;
+    capture(el.getBoundingClientRect(), () => window.__refboardAnalyze.element(el), rectNow);
   }
 
   function pickRegion(r) {
-    if (MODE === 'record') return startRecordingArea(r, 'selected area');
+    if (MODE === 'record') return startRecordingArea(roomyArea(r, containerFor(r)), 'selected area');
     const container = containerFor(r);
     const inner = elementAt(r.left + r.width / 2, r.top + r.height / 2);
     const at = { x: scrollX, y: scrollY };
     // The drawn box where it is now, if the page was scrolled since.
     const rectNow = () => new DOMRect(r.left - (scrollX - at.x), r.top - (scrollY - at.y), r.width, r.height);
+    rectNow.el = container;
     capture(r, () => {
       const data = window.__refboardAnalyze.element(container);
       data.analysis.size = { width: Math.round(r.width), height: Math.round(r.height) };
@@ -558,7 +572,7 @@
     // Save the still, then record the same area (scroll or hover to show the motion).
     $('[data-act="record"]').onclick = async (e) => {
       const res = await save(e.currentTarget);
-      if (res && rectNow) startRecordingArea(rectNow(), $('#rb-title').value.trim() || data.title);
+      if (res && rectNow) startRecordingArea(roomyArea(rectNow(), rectNow.el), $('#rb-title').value.trim() || data.title);
     };
   }
 

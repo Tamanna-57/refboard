@@ -19,14 +19,23 @@ A screenshot shows a "blue-ish pill button". Refboard records `#22864a`, a radiu
 
 ## Install
 
-1. Download this repo (**Code → Download ZIP**, then unzip) or clone it. A packed ZIP is also on the [Releases](../../releases) page when one is published.
+1. Download this repo: **Code → Download ZIP**, then unzip it. You get a folder called `refboard-main` with `manifest.json` inside. (Or clone the repo.)
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and choose the `refboard` folder (the one with `manifest.json`).
-4. Pin the Refboard icon to the toolbar.
+3. Click **Load unpacked** and choose that folder (the one with `manifest.json` directly inside it).
+4. Pin the Refboard icon to the toolbar. Its popup shows the version you're running.
 
 Requires Chrome 116 or newer. There's no build step and nothing to install: it's plain JavaScript. It should also work in other Chromium browsers (Edge, Brave, Arc), but it's only tested in Chrome.
 
-**Updating:** replace the folder (or `git pull`), then click **Reload** on Refboard's card in `chrome://extensions`. Your saved references are kept.
+### Updating to a new version
+
+Your references stay in Chrome, tied to the folder Refboard is loaded from, so update **that same folder**:
+
+1. Download the new ZIP and unzip it (or `git pull` in your clone).
+2. Copy everything from the new folder **into your existing Refboard folder** and choose **Replace**. Not sure which folder that is? `chrome://extensions` → Refboard → **Details** → *Source*.
+3. In `chrome://extensions`, click the **Reload ↻** arrow on Refboard's card. Until you do, Chrome keeps running the old version, even with the new files on disk.
+4. Reload the websites you capture from (Ctrl+R).
+
+Check the popup shows the new version number, and that exports start with "Made with Refboard v…" and that number. Don't click **Remove** to update: it deletes the references saved in Chrome. Don't load a second copy from another folder either: it starts empty and fights over the shortcuts.
 
 ## Capture while browsing
 
@@ -127,6 +136,12 @@ Claude can't watch video files. So for every recording Refboard also saves **key
 
 If a reference is about motion but its site has no recording, **Build files** and **Export** say so before they write anything: Claude can't see movement in a screenshot.
 
+What you did is read carefully: how far you scrolled (down to the deepest point and back, also when the site scrolls an inner container rather than the page), drags on a ring or slider (never mistaken for clicks), and hovers only where the pointer really moved (content scrolling under a still pointer isn't a hover).
+
+### Special effects, and what couldn't be measured
+
+Some effects aren't plain CSS. Refboard measures the ones it can read, such as **a 3D ring of items** (how many, radius, degrees apart) and **text set around a circle**, and says plainly when it **couldn't measure** something: a `<canvas>` drawn by WebGL or Three.js, a video, an embedded page or an animation player. Then Claude knows to build that part from the screenshots, key frames and your notes, instead of guessing.
+
 ## On the board
 
 ![The Refboard board: a project with saved screenshots and sections, each with its note, colors and focus tags](docs/screenshots/board.png)
@@ -137,8 +152,9 @@ If a reference is about motion but its site has no recording, **Build files** an
 | Edit a reference | Click a card (or Tab to it and press Enter): edit the note and tags, move it to another project (its files move too), see the section styles, the site's design system and its DESIGN.md. Recordings have **Motion** and **Frames** tabs. |
 | Fix a mistake | **Undo** right after saving; on the board, the trash button on a card, the trash in an open reference, or **Select** several → **Delete**. Deleting also removes the files, and **Undo** brings them back. |
 | Build | Open a project → **Build files**. |
+| Say what you want | **Export** and **Build files** ask for one line ("copy the ring and the wipe, ignore the colors") when no reference has a note, and an export from the Inbox needs a project name. After a recording, Refboard asks what Claude should take from it right away. |
 | Compare with your tokens | Open a project → **Your tokens** → paste your `tokens.css`. Build and Export then add `tokens.diff.md`: which reference tokens you already have (**same**), which to add (**new**) and which disagree with yours (**conflicts**). |
-| Phone views | Tick **Save a phone view too** (bottom of the sidebar). Every page or section you save then also gets a 390px-wide screenshot, measured at that width, as a linked reference. |
+| Phone views | Tick **Phone view too** in the popup (or **Save a phone view too** at the bottom of the board's sidebar). Every page or section you save then also gets a 390px-wide screenshot, measured at that width, as a linked reference. |
 | Export | Select references (or none, for all) → **Export** → **Download ZIP**. |
 | Share | **Export** a project as a ZIP; **Import project ZIP…** or **Open project folder…** to add a teammate's (see [Share with your team](#share-with-your-team)). |
 | Back up | **Export backup** saves everything except videos to one JSON file. **Import backup** adds what's missing and leaves existing references as they are. |

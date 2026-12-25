@@ -53,7 +53,14 @@ const pins = [
   { ...common, id: 'p4', kind: 'page', createdAt: t0 + 3000, title: 'Phone view: Studio home', phoneOf: 'p1', phoneWidth: 390, tags: ['phone'], image: 'data:image/png;base64,AA',
     site: { ...site, colors: [{ hex: '#ff00aa', role: 'Primary', usage: { text: 50, background: 50, border: 0 }, weight: 9e9, tags: ['div'], token: '--color-primary' }] } },
 ];
-const files = Object.fromEntries(buildProjectFiles(board, pins, { date: t0 }).map((f) => [f.name, f.data]));
+const files = Object.fromEntries(buildProjectFiles(board, pins, { date: t0, appVersion: '0.7.1' }).map((f) => [f.name, f.data]));
+
+test('every file says which Refboard made it', () => {
+  assert.match(files['PROMPT.md'], /^# Build brief: Portfolio\n\n> Made with Refboard v0\.7\.1 from 3 references\./);
+  assert.match(files['SKILL.md'], /\(Made with Refboard v0\.7\.1\.\)/);
+  assert.match(files['DESIGN.md'], /> Built by Refboard v0\.7\.1 on /);
+  assert.equal(JSON.parse(files['refboard.json']).appVersion, '0.7.1');
+});
 
 test('PROMPT.md is the short brief: goal, take, ignore, behaviour, first picture', () => {
   const p = files['PROMPT.md'];

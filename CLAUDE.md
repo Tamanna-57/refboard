@@ -1,6 +1,6 @@
 # Refboard — project notes
 
-## Status (v0.7.0)
+## Status (v0.7.2)
 
 The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed, including R1 (MIT license, © Tamanna Arora). Fixing also turned up **B24** and **B25**, which are fixed too. v0.6.0 adds sharing projects with a team, as a ZIP or through a Git repo (see the README).
 
@@ -8,8 +8,9 @@ v0.7.0 acts on feedback from building a portfolio section with Claude from a Ref
 
 How the fixes were checked:
 
-- **Unit tests:** `npm test`, 54 tests.
-- **Browser smoke test:** `npm run test:e2e`, 21 checks, run in CI (including `test/e2e/scroll.html`: pinned section, primary by use, theme, click reveal).
+- **Unit tests:** `npm test`, 66 tests.
+- **Browser smoke test:** `npm run test:e2e`, 30 checks, run in CI (including `test/e2e/scroll.html`: pinned section, primary by use, theme, click reveal, a 3D ring / curved text / canvas, scroll range, drag vs click, still-pointer hovers, the one-line brief).
+- **v0.7.2 live run with real input** (from a designer's review of a real export): record → scroll → click Open → drag the ring → stop → export: no Refboard message in the video's last frame, the scroll range and the drag reported correctly, the ring measured once, the canvas said to be unmeasurable, a tiny picked element recorded as a 1280×611 area.
 - **v0.7.0 live run with real input:** picker → three fields → motion suggestion → "Record this area" → scroll + click → stop: the recording measured the pinned section (630px per slide), the sheet a click opened, and before/during/after frames. Phone view: a 390px-wide linked reference about 2.5 s after the save.
 - **Manual live runs in Chromium:** 30 checks in Downloads mode (with real files on disk), 7 in chosen-folder mode (using the origin-private file system as the folder), a database upgrade from v0.4.0 data, and the recorder with a stream that ends early.
 - **axe-core:** 0 violations on the board, detail dialog, export dialog and popup (31 before).
@@ -65,8 +66,11 @@ Not verified: a real tab recording from start to finish (Chrome only allows tab 
 - **Scroll behaviour:** `scenes.js` finds pinned sections from the layout (sticky inside a taller track, GSAP `.pin-spacer`, scroll timelines) and, while recording, tracks the visible slide and what clicks open. `describeScenes()` in `src/lib/motion.js` turns that into the `Pattern / Length / On screen / On click` block every generated file uses.
 - **Color roles (analyzer):** the Primary is the saturated color with the most uses on buttons, links and active states (`addUse` in `analyze.js`), not the biggest area; large one-off blocks with no interactive use are `Content`.
 - **Phone views** are separate pins with `phoneOf` (the original's id). Generated files list them with their original and keep them out of the merged tokens (`mainOf` in `project-docs.js`). They need the optional `<all_urls>` permission, asked from the board's sidebar toggle.
+- **Special effects** (`unmeasured()` in `scenes.js`, `describeUnmeasured()` in `motion.js`): 3D rings and curved text are measured; canvases, videos, iframes and players are named and said to be unmeasurable, never silently skipped.
+- **Recording input** (`onEvent` in `content/motion.js`): scroll range per scroller (page or inner container) from the recording's start; a press-move-release is a `drag`, and the click after it is dropped; a `mouseover` without real pointer movement (`movementX/Y`) is not a hover. Show nothing of Refboard's own in a tab while it's recorded, and halt the capture (`recHalt`) before showing the saving message.
+- **Intent:** Export and Build ask for a one-line `brief` (stored on the project) when no reference has a note; it leads the summary as "In your words".
 - **The brief:** `SKILL.md` and `PROMPT.md` start with `briefSummary()` (at most 10 lines); token values live only in `DESIGN.md` and the token files. Keep the measured / guessed marks when adding values. `tokens.diff.md` comes from `src/lib/token-diff.js` when the project has `ownTokens`.
 - **Refboard's own colors:** violet on lavender (`#6d28d9`, `#e1d2fc`, `#f3ecfe`, ink `#17101f`), no green. The tokens live in `src/lib/theme.css`; keep `src/content/ui-theme.js` and `icons/logo.svg` in step, and re-run `scripts/make-icons.py` after changing the logo color. Text must stay at 4.5:1 or better.
-- **Generated files:** Build and Export both use `buildProjectFiles` in `project-docs.js`; add a unit test with every change there. YAML values in SKILL.md must stay quoted.
+- **Generated files:** Build and Export both use `buildProjectFiles` in `project-docs.js`; add a unit test with every change there. YAML values in SKILL.md must stay quoted. Every file says which version made it (`appVersion`, from the manifest): an export that doesn't say "Made with Refboard v…" came from a build older than 0.7.1.
 - **Data from outside** (backups, `refboard.json`, shared ZIPs and folders) goes through `sanitizePin` before it's stored or shown.
 - **Sharing** (`src/lib/share.js`): `refboard.json` is the project's index. Importing adds missing references and never deletes. References that came from a share carry `sharedAt`; only those take the sharer's newer text fields on re-import, so a teammate's own references are never overwritten. In folder mode, `fsstore.js` rewrites a project's `refboard.json` after every write or delete; keep it indented so Git can diff and merge it.

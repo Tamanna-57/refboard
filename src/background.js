@@ -280,7 +280,7 @@ async function quickScreenshot(tab) {
 
 /* ---------- on-page toast after a shortcut capture ---------- */
 
-function pageToast({ text, pinId, sub, folder }) {
+function pageToast({ text, pinId, sub, folder, askNote }) {
   document.querySelectorAll('refboard-toast').forEach((n) => n.remove());
   const ui = window.__refboardUi || { css: '' };
   const host = document.createElement('refboard-toast');
@@ -321,7 +321,7 @@ function pageToast({ text, pinId, sub, folder }) {
       if (root.querySelector('input')) return;
       const input = document.createElement('input');
       input.className = 'input dark';
-      input.placeholder = 'What do you want to use from this? Enter to save';
+      input.placeholder = askNote ? 'What should Claude take from this recording? Enter to save' : 'What should Claude take from this? Enter to save';
       input.setAttribute('aria-label', 'Note');
       root.querySelector('.t').appendChild(input);
       input.focus();
@@ -334,6 +334,8 @@ function pageToast({ text, pinId, sub, folder }) {
         timer = setTimeout(() => host.remove(), 1500);
       };
     };
+    // After a recording, ask right away: a note written now is what Claude needs most.
+    if (askNote) root.querySelector('[data-a="note"]').click();
   } else {
     root.querySelectorAll('[data-a="note"], [data-a="undo"]').forEach((b) => b.remove());
   }
@@ -346,6 +348,8 @@ function pageToast({ text, pinId, sub, folder }) {
 }
 
 async function toast(tabId, opts) {
+  // Nothing of Refboard's own may appear in a tab while it's being recorded.
+  if ((await getRec())?.tabId === tabId) return;
   try {
     await injectUi(tabId);
     await chrome.scripting.executeScript({ target: { tabId }, func: pageToast, args: [opts] });
@@ -385,6 +389,8 @@ async function startRecording(msg, tab) {
     title: msg.title ? `Motion: ${msg.title}` : `Motion: ${data.hostname}`, site: data.site, analysis: data.analysis, boardId, source: 'shortcut',
   };
   await injectUi(tab.id);
+  // A message still on screen (say from a screenshot a moment ago) would be recorded.
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.querySelectorAll('refboard-toast').forEach((n) => n.remove()) });
   await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['src/content/motion.js'] });
   // Nothing is on record, so anything still running in the recorder is a leftover.
   await offscreen({ type: 'recCancel' }).catch(() => {});
@@ -426,8 +432,10 @@ function stopRecording() {
       } catch {
         /* tab closed or navigated away */
       }
-      await toast(tabId, { text: 'Saving recording…', sub: 'Picking key frames and measuring motion' });
     }
+    // End the capture before showing anything, or the message ends up in the video.
+    await offscreen({ type: 'recHalt' }).catch(() => {});
+    if (tabId) await toast(tabId, { text: 'Saving recording…', sub: 'Picking key frames and measuring motion' });
     const res = await offscreen({ type: 'recStop', motion });
     if (!res?.ok) return tabId && toast(tabId, { text: 'Recording failed', sub: res?.error });
     const synced = await persistPin(res.id);
@@ -438,6 +446,7 @@ function stopRecording() {
       text: `Recording saved to ${board.name}`,
       pinId: res.id,
       folder: synced,
+      askNote: true,
       sub: `${res.seconds}s · ${res.frames} key frame${res.frames === 1 ? '' : 's'} · ${res.effects} effect${res.effects === 1 ? '' : 's'} measured${synced ? ` · ${await whereSaved(board)}` : ''}`,
     });
   })().finally(() => (stopping = null));
