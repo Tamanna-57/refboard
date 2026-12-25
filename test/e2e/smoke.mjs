@@ -114,6 +114,34 @@ try {
   }, saved.map((r) => r.id || null));
   check(new Set(names).size === 3, 'each screenshot gets its own file name', names.join(' | '));
 
+  // Picking an element under the cursor saves its resting look, not its :hover transition.
+  await page.evaluate(() => (document.querySelector('.btn-rgb').style.transitionDuration = '1s'));
+  await page.hover('h1');
+  await sw.evaluate(async (id) => {
+    await chrome.scripting.executeScript({ target: { tabId: id }, files: ['src/content/analyze.js', 'src/content/ui-theme.js', 'src/content/picker.js'] });
+  }, tabId);
+  const btn = await page.locator('.btn-rgb').boundingBox();
+  await page.mouse.move(btn.x + btn.width / 2, btn.y + btn.height / 2);
+  await page.waitForTimeout(300);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForFunction(() => document.activeElement?.tagName === 'REFBOARD-PICKER', null, { timeout: 10000 });
+  for (let i = 0; i < 14; i++) await page.keyboard.press('Tab'); // take -> ignore, use it for, 8 focus tags, tags, project, Re-pick, Save
+  await page.keyboard.press('Enter');
+  const picked = await board.evaluate(async () => {
+    const db = await import('../lib/db.js');
+    for (let i = 0; i < 50; i++) {
+      const pin = (await db.listPins()).find((p) => p.kind === 'element');
+      if (pin) {
+        await db.deletePin(pin.id); // the checks below count the three screenshots
+        return pin.analysis.palette.map((c) => c.hex);
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  });
+  check(picked?.includes('#ff5500'), 'picking a button saves its resting color, not its hover transition', JSON.stringify(picked));
+
   // The board, with the keyboard only.
   await board.bringToFront();
   await board.reload();
