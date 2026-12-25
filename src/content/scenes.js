@@ -241,11 +241,16 @@
       const target = e.target.closest?.('a, button, [role=button], summary, [onclick], [data-action]') || e.target;
       const before = new Set(overlays());
       const t = Math.round(performance.now() - t0);
-      const early = new Map();
-      setTimeout(() => {
-        // Mostly off screen is fine here: a sheet is still sliding in.
-        for (const el of overlays(0.02)) if (!before.has(el)) early.set(el, { rect: el.getBoundingClientRect(), opacity: parseFloat(getComputedStyle(el).opacity) });
-      }, 60);
+      // Where each layer starts: a sheet often waits just off screen before it's
+      // opened, so note every layer now, then again a few times while things
+      // move (one early look is easily too early on a slow machine).
+      const snap = (el) => ({ rect: el.getBoundingClientRect(), opacity: parseFloat(getComputedStyle(el).opacity) });
+      const early = new Map(overlays(0).filter((el) => !before.has(el)).map((el) => [el, snap(el)]));
+      for (const ms of [60, 160, 300]) {
+        setTimeout(() => {
+          for (const el of overlays(0.02)) if (!before.has(el) && !early.has(el)) early.set(el, snap(el));
+        }, ms);
+      }
       setTimeout(() => {
         const now = overlays().filter((el) => !before.has(el));
         const areaOf = (x) => x.getBoundingClientRect().width * x.getBoundingClientRect().height;
