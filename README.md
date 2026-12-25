@@ -19,12 +19,24 @@ A screenshot shows a "blue-ish pill button". Refboard records `#22864a`, a radiu
 
 ## Install
 
-1. Download this repo: **Code → Download ZIP**, then unzip it. You get a folder called `refboard-main` with `manifest.json` inside. (Or clone the repo.)
+1. Download this repo: **Code → Download ZIP** on the [main page](https://github.com/Tamanna-57/refboard), then unzip it. You get a folder called `refboard-main` with `manifest.json` directly inside: that's the latest version. (Or clone the repo.) Keep the folder somewhere permanent, such as Documents: Chrome loads Refboard from it every time.
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and choose that folder (the one with `manifest.json` directly inside it).
 4. Pin the Refboard icon to the toolbar. Its popup shows the version you're running.
 
 Requires Chrome 116 or newer. There's no build step and nothing to install: it's plain JavaScript. It should also work in other Chromium browsers (Edge, Brave, Arc), but it's only tested in Chrome.
+
+### Quick start: from a website to Claude Code
+
+1. **Make a project.** Click the Refboard icon → **Open board** → **+ New project**, and name it after what you're building (say, "Portfolio work section"). New captures go into it.
+2. **Optional: phone views.** Tick **Phone view too** in the popup. Chrome asks once for access to sites; after that every page or section you save also gets a 390px-wide screenshot.
+3. **Save a section.** On a site you like, press <kbd>Ctrl+Shift+Y</kbd> (<kbd>⌘+Shift+Y</kbd> on a Mac), click the section, and fill in **Take** ("projects changing as I scroll"), **Ignore** ("their colors and dark theme") and **Use it for** ("my Work section"). Click **Save**.
+4. **Record anything that moves.** If it scrolls, hovers, drags or animates, click **Record this area** in the same panel (or press <kbd>Ctrl+Shift+E</kbd> and draw a box). Scroll, hover, click or drag through the effect, then press <kbd>Ctrl+Shift+E</kbd> again, or **Stop**. When Refboard asks what Claude should take from the recording, write one line.
+5. **Export.** On the board, open the project → **Export** → write one line about what to take and what to ignore → **Download ZIP**. (**Build files** writes the same folder into `Downloads/Refboard/<project>/` instead.)
+6. **Give it to Claude Code.** Unzip the folder into your code project and tell Claude: *"Read portfolio-work-section/SKILL.md and follow it."* Or put the folder in `.claude/skills/` and Claude uses it whenever it works on UI.
+7. **Check the version.** `PROMPT.md` starts with "Made with Refboard v…"; it should match the version in the popup and in `manifest.json` on GitHub.
+
+Don't share an export of someone else's site publicly: it contains their screenshots, video and text. For a public demo, capture your own work.
 
 ### Updating to a new version
 
