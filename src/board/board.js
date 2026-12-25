@@ -6,6 +6,9 @@ import { createZip, dataUrlToBytes } from '../lib/zip.js';
 import { getRoot, setRoot, folderStatus, requestAccess, writeProjectFiles } from '../lib/fsstore.js';
 import { downloadFiles, downloadPath, mimeFor, ROOT } from '../lib/downloads.js';
 import { buildProjectFiles, motionWithoutRecording } from '../lib/project-docs.js';
+
+// Stamped into every generated file, so anyone can tell which Refboard made an export.
+const APP_VERSION = chrome.runtime.getManifest().version;
 import { analyzeMotion } from '../lib/motion.js';
 import { readZip } from '../lib/unzip.js';
 import { projectsInZip, projectsInFolder, importProject } from '../lib/share.js';
@@ -557,7 +560,7 @@ $('#build').onclick = async () => {
   try {
     for (const p of state.pins.filter((x) => x.boardId === board.id && x.synced !== true)) await persist(p.id);
     const pins = (await db.listPins()).filter((p) => p.boardId === board.id);
-    const files = buildProjectFiles(board, pins);
+    const files = buildProjectFiles(board, pins, { appVersion: APP_VERSION });
     if (state.mode === 'folder') {
       await writeProjectFiles(board, files);
     } else {
@@ -984,7 +987,7 @@ function openExport(pins) {
         <label class="check-label"><input type="checkbox" name="site" ${new Set(pins.filter((p) => !p.phoneOf).map((p) => p.hostname)).size > 1 ? 'checked' : ''}> Each site's full design system <small>(with one site it repeats DESIGN.md)</small></label>
         <label class="check-label"><input type="checkbox" name="html" ${hasHtml ? '' : 'disabled'}> HTML of picked sections</label>
         <label class="check-label"><input type="checkbox" name="designmd" ${hasDesignMd ? 'checked' : 'disabled'}> Attached DESIGN.md files</label>
-        <label class="check-label"><input type="checkbox" name="videos" ${recordings.length ? '' : 'disabled'}> Videos${recordings.length ? ` (${plural(recordings.length, 'recording')}, bigger ZIP)` : ''}</label>
+        <label class="check-label"><input type="checkbox" name="videos" ${recordings.length ? 'checked' : 'disabled'}> Videos${recordings.length ? ` (${plural(recordings.length, 'recording')}, bigger ZIP)` : ''}</label>
       </div>
       <div class="tab-bar">
         <div class="tabs" role="tablist" aria-label="Files">
@@ -1015,6 +1018,7 @@ function openExport(pins) {
     includeSites: $('[name=site]', dlg).checked,
     includeDesignMd: $('[name=designmd]', dlg).checked,
     includeVideos: $('[name=videos]', dlg).checked,
+    appVersion: APP_VERSION,
   });
   // One project keeps its id, so a teammate who imports it again gets the same project.
   const exportBoard = (o) => {

@@ -467,7 +467,7 @@ export function buildProjectDesignMd(board, pins, opts = {}) {
   const out = [
     `# ${board.name} — Design System`,
     '',
-    `> Built by Refboard on ${date} from ${plural(pins.length, 'reference')} (${counts.map(([k, n]) => plural(n, KIND_LABEL[k].toLowerCase())).join(', ')}) across ${plural(sites.length || new Set(pins.map((p) => p.hostname)).size, 'site')}. This is the source of truth for UI work in this project: tokens live in \`tokens.css\`, screenshots in \`screenshots/\`, recordings and their key frames in \`recordings/\` and \`frames/\`.`,
+    `> Built by Refboard${opts.appVersion ? ` v${opts.appVersion}` : ''} on ${date} from ${plural(pins.length, 'reference')} (${counts.map(([k, n]) => plural(n, KIND_LABEL[k].toLowerCase())).join(', ')}) across ${plural(sites.length || new Set(pins.map((p) => p.hostname)).size, 'site')}. This is the source of truth for UI work in this project: tokens live in \`tokens.css\`, screenshots in \`screenshots/\`, recordings and their key frames in \`recordings/\` and \`frames/\`.`,
     '',
     '**How to read it:** _measured_ values were read from the live pages; color roles, token names, the spacing base unit and motion triggers are _guessed_ by Refboard. Start with the summary in `PROMPT.md` or `SKILL.md`.',
     '',
@@ -509,7 +509,7 @@ export function buildProjectSkillMd(board, pins, opts = {}) {
     '',
     `# ${board.name} design`,
     '',
-    'A design brief collected with Refboard: real websites the user saved, with their notes on what to take from each, and values measured on the live pages.',
+    `A design brief collected with Refboard: real websites the user saved, with their notes on what to take from each, and values measured on the live pages. (${madeWith(opts)}.)`,
     '',
     '## Summary',
     '',
@@ -557,9 +557,13 @@ export function buildProjectSkillMd(board, pins, opts = {}) {
 }
 
 // The short brief to paste into Claude Code: the summary and how to work.
+const madeWith = (opts) => `Made with Refboard${opts.appVersion ? ` v${opts.appVersion}` : ''}`;
+
 export function buildProjectPrompt(board, pins, opts = {}) {
   return [
     `# Build brief: ${board.name}`,
+    '',
+    `> ${madeWith(opts)} from ${plural(mainOf(pins).length, 'reference')}. Screenshots, key frames and recordings are in this folder.`,
     '',
     ...briefSummary(board, pins, { diff: opts.diff }),
     '',
@@ -699,7 +703,7 @@ function tailwindThemeCss(tokens, pins, mt) {
 export function buildRestoreJson(board, pins, opts = {}) {
   const lite = pins.map(({ image, thumb, video, frames, contactSheet, downloads, ...p }) => ({ ...p, files: filesOf({ image, video, frames, contactSheet, ...p }), frameTimes: (frames || []).map((f) => f.t) }));
   // Indented, so a project kept in Git gets readable diffs and fewer merge conflicts.
-  return JSON.stringify({ app: 'refboard', version: 3, generatedAt: new Date(opts.date || Date.now()).toISOString(), project: board, pins: lite }, null, 2) + '\n';
+  return JSON.stringify({ app: 'refboard', version: 3, ...(opts.appVersion ? { appVersion: opts.appVersion } : {}), generatedAt: new Date(opts.date || Date.now()).toISOString(), project: board, pins: lite }, null, 2) + '\n';
 }
 
 // Per-site systems repeat DESIGN.md when everything comes from one site: then

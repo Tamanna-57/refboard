@@ -1,6 +1,6 @@
 {
   "name": "refboard",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Chrome extension: save website design references (screenshots, sections, recordings) and turn them into DESIGN.md, tokens and a Claude Code skill.",
   "license": "MIT",
