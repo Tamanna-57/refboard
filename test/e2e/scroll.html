@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- Test page for the smoke test: a pinned, scroll-driven work section (10 slides
+     over 6300px, progress dashes, "Open" raises a sheet), amber buttons next to one
+     big blue card (the primary color must come from the buttons), and a light theme
+     with a dark one available. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Northwind Studio</title>
+<style>
+  :root { --bg: #0b0d14; --ink: #eeeae0; --muted: #a8a59a; }
+  [data-theme="light"] { --bg: #fffcf0; --ink: #16140e; --muted: #57534a; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme]) { --bg: #0b0d14; --ink: #eeeae0; } }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 18px/1.5 system-ui, sans-serif; }
+  header { display: flex; gap: 12px; align-items: center; padding: 20px 40px; }
+  nav { display: flex; gap: 18px; margin-right: auto; }
+  nav a { color: var(--muted); text-decoration: none; }
+  nav a.active { color: #f3b44a; }
+  .btn { background: #f3b44a; color: #16140e; padding: 12px 22px; text-decoration: none; font-weight: 500; }
+  .theme { background: none; border: 1px solid #16140e33; color: inherit; padding: 8px 12px; font: inherit; }
+  .hero { padding: 80px 40px 40px; }
+  h1 { font-size: 72px; line-height: 1; margin: 0 0 24px; }
+  .feature { margin: 0 40px 80px; height: 420px; background: #1d4ed8; color: #fff; border-radius: 17px; padding: 40px; box-sizing: border-box; }
+  .work-track { height: calc(6300px + 100vh); position: relative; }
+  .work { position: sticky; top: 0; height: 100vh; overflow: hidden; }
+  .slide { position: absolute; inset: 80px 40px 90px; opacity: 0; transform: translateY(20px); transition: opacity .5s, transform .5s; background: #fff; color: #16140e; border-radius: 17px; padding: 40px; }
+  .slide { pointer-events: none; }
+  .slide.is-active { opacity: 1; transform: none; pointer-events: auto; }
+  .slide button { background: #16140e; color: #fff; border: 0; padding: 10px 18px; font: inherit; }
+  .dashes { position: absolute; left: 40px; bottom: 40px; display: flex; gap: 6px; }
+  .dashes i { width: 24px; height: 3px; background: #16140e33; }
+  .dashes i.active { background: #16140e; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; height: 70vh; background: #fff; color: #16140e; transform: translateY(100%); transition: transform .5s cubic-bezier(.22, 1, .36, 1); border-radius: 17px 17px 0 0; padding: 40px; box-sizing: border-box; box-shadow: 0 -20px 60px rgba(0, 0, 0, .2); }
+  .sheet.open { transform: none; }
+  footer { height: 600px; padding: 40px; }
+</style>
+</head>
+<body>
+  <header>
+    <nav><a class="active" href="#work">Work</a><a href="#about">About</a><a href="#notes">Notes</a></nav>
+    <a class="btn" href="#contact">Contact</a>
+    <button class="theme" aria-label="Toggle theme">Theme</button>
+  </header>
+  <section class="hero">
+    <h1>Small studio, careful work.</h1>
+    <p>Interfaces and brands, made slowly and on purpose.</p>
+    <a class="btn" href="#work">See the work</a>
+  </section>
+  <div class="feature"><h2>Featured: a field guide app</h2><p>One large colored card on the page.</p></div>
+  <section class="work-track" id="work">
+    <div class="work">
+      <div class="slides"></div>
+      <div class="dashes"></div>
+    </div>
+  </section>
+  <div class="sheet" role="dialog" aria-label="Project details"><h2>Project details</h2><button class="close">Close</button></div>
+  <footer>Footer</footer>
+<script>
+  try { localStorage.setItem('nw-theme', 'light'); } catch {}
+  const slides = document.querySelector('.slides');
+  const dashes = document.querySelector('.dashes');
+  for (let i = 0; i < 10; i++) {
+    slides.insertAdjacentHTML('beforeend', `<article class="slide${i ? '' : ' is-active'}"><h3>Project ${i + 1}</h3><p>Case study ${i + 1}.</p><button class="open">Open</button></article>`);
+    dashes.insertAdjacentHTML('beforeend', `<i class="${i ? '' : 'active'}"></i>`);
+  }
+  const track = document.querySelector('.work-track');
+  addEventListener('scroll', () => {
+    const p = (scrollY - track.offsetTop) / (track.offsetHeight - innerHeight);
+    const i = Math.max(0, Math.min(9, Math.floor(p * 10)));
+    document.querySelectorAll('.slide').forEach((s, k) => s.classList.toggle('is-active', k === i));
+    document.querySelectorAll('.dashes i').forEach((d, k) => d.classList.toggle('active', k === i));
+  }, { passive: true });
+  const sheet = document.querySelector('.sheet');
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.open')) sheet.classList.add('open');
+    if (e.target.closest('.close')) sheet.classList.remove('open');
+  });
+  document.querySelector('.theme').onclick = () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('nw-theme', next);
+  };
+</script>
+</body>
+</html>

@@ -1,13 +1,16 @@
 # Refboard — project notes
 
-## Status (v0.6.0)
+## Status (v0.7.0)
 
 The pre-launch review of v0.4.0 found 50 issues (B = bugs, A = accessibility, D = design, R = repo). All are fixed, including R1 (MIT license, © Tamanna Arora). Fixing also turned up **B24** and **B25**, which are fixed too. v0.6.0 adds sharing projects with a team, as a ZIP or through a Git repo (see the README).
 
+v0.7.0 acts on feedback from building a portfolio section with Claude from a Refboard export: scroll behaviour (pinned, scroll-driven sections and what clicks open), primary color by use, Take / Ignore / Use it for fields, a suggestion to record motion (and a warning when an export has none), theme / phone view / click-step capture, comparison with the project's own tokens (`tokens.diff.md`), and a shorter brief that starts with a 10-line summary and marks values measured or guessed.
+
 How the fixes were checked:
 
-- **Unit tests:** `npm test`, 30 tests.
-- **Browser smoke test:** `npm run test:e2e`, 16 checks, run in CI.
+- **Unit tests:** `npm test`, 54 tests.
+- **Browser smoke test:** `npm run test:e2e`, 21 checks, run in CI (including `test/e2e/scroll.html`: pinned section, primary by use, theme, click reveal).
+- **v0.7.0 live run with real input:** picker → three fields → motion suggestion → "Record this area" → scroll + click → stop: the recording measured the pinned section (630px per slide), the sheet a click opened, and before/during/after frames. Phone view: a 390px-wide linked reference about 2.5 s after the save.
 - **Manual live runs in Chromium:** 30 checks in Downloads mode (with real files on disk), 7 in chosen-folder mode (using the origin-private file system as the folder), a database upgrade from v0.4.0 data, and the recorder with a stream that ends early.
 - **axe-core:** 0 violations on the board, detail dialog, export dialog and popup (31 before).
 
@@ -57,8 +60,13 @@ Not verified: a real tab recording from start to finish (Chrome only allows tab 
 
 - **Storage:** heavy media (screenshot, video, contact sheet, frame images) lives in the `media` store. `getPin`/`listPins` return light records with `pin.media` flags; use `getPinFull` when you need the images. `savePin` with a light record leaves media alone; with media fields it replaces them. Changing the schema means bumping `DB_VERSION` and adding a migration in `db.js`.
 - **Downloads:** `chrome.downloads.removeFile` works on any download in the profile, so always go through `removeDownloads` (it checks the download is ours). Give every file a MIME type that matches its extension (`mimeFor`), or Chrome renames it.
-- **Content scripts** (`src/content/*`) are classic scripts injected with `chrome.scripting`; they can't `import`. Keep `CATEGORIES` in `picker.js` in sync with `src/lib/constants.js`, and inject `ui-theme.js` before anything that draws on a page. Use closed shadow roots for in-page UI.
-- **Colors:** violet on lavender (`#6d28d9`, `#e1d2fc`, `#f3ecfe`, ink `#17101f`), no green. The tokens live in `src/lib/theme.css`; keep `src/content/ui-theme.js` and `icons/logo.svg` in step, and re-run `scripts/make-icons.py` after changing the logo color. Text must stay at 4.5:1 or better.
+- **Recording smoothness:** tab capture is capped at 1920 px on the long side and a steady 30 fps (`recStart` in `offscreen.js`). At a Retina screen's full 2880×1800 and up to 60 fps, the page itself dropped to ~22 fps while recording and the video had uneven frames; at 30 fps the page kept 60 fps and every video frame was evenly spaced. The recording pill is inside the recorded tab, so keep it from changing every frame (no smooth infinite animations): each change makes Chrome capture and encode another frame.
+- **Content scripts** (`src/content/*`) are classic scripts injected with `chrome.scripting`; they can't `import`. Keep `CATEGORIES` in `picker.js` in sync with `src/lib/constants.js`, and `MOTION_WORDS` in `picker.js` in sync with `src/lib/project-docs.js`. Inject `scenes.js` before `analyze.js` and `motion.js` (both use it; `injectAnalyzer` does), and `ui-theme.js` before anything that draws on a page. Use closed shadow roots for in-page UI.
+- **Scroll behaviour:** `scenes.js` finds pinned sections from the layout (sticky inside a taller track, GSAP `.pin-spacer`, scroll timelines) and, while recording, tracks the visible slide and what clicks open. `describeScenes()` in `src/lib/motion.js` turns that into the `Pattern / Length / On screen / On click` block every generated file uses.
+- **Color roles (analyzer):** the Primary is the saturated color with the most uses on buttons, links and active states (`addUse` in `analyze.js`), not the biggest area; large one-off blocks with no interactive use are `Content`.
+- **Phone views** are separate pins with `phoneOf` (the original's id). Generated files list them with their original and keep them out of the merged tokens (`mainOf` in `project-docs.js`). They need the optional `<all_urls>` permission, asked from the board's sidebar toggle.
+- **The brief:** `SKILL.md` and `PROMPT.md` start with `briefSummary()` (at most 10 lines); token values live only in `DESIGN.md` and the token files. Keep the measured / guessed marks when adding values. `tokens.diff.md` comes from `src/lib/token-diff.js` when the project has `ownTokens`.
+- **Refboard's own colors:** violet on lavender (`#6d28d9`, `#e1d2fc`, `#f3ecfe`, ink `#17101f`), no green. The tokens live in `src/lib/theme.css`; keep `src/content/ui-theme.js` and `icons/logo.svg` in step, and re-run `scripts/make-icons.py` after changing the logo color. Text must stay at 4.5:1 or better.
 - **Generated files:** Build and Export both use `buildProjectFiles` in `project-docs.js`; add a unit test with every change there. YAML values in SKILL.md must stay quoted.
 - **Data from outside** (backups, `refboard.json`, shared ZIPs and folders) goes through `sanitizePin` before it's stored or shown.
 - **Sharing** (`src/lib/share.js`): `refboard.json` is the project's index. Importing adds missing references and never deletes. References that came from a share carry `sharedAt`; only those take the sharer's newer text fields on re-import, so a teammate's own references are never overwritten. In folder mode, `fsstore.js` rewrites a project's `refboard.json` after every write or delete; keep it indented so Git can diff and merge it.

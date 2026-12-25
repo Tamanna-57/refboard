@@ -32,6 +32,9 @@ function hexColor(v) {
   return '#' + hex2(r) + hex2(g) + hex2(b) + (a < 1 ? hex2(a * 255) : '');
 }
 
+// Every color inside a value, so a shadow keeps its offsets and blur.
+const hexColors = (v) => String(v).replace(/rgba?\([^)]+\)/g, (m) => hexColor(m));
+
 const ms = (v) => (String(v).endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000);
 
 // "opacity 0.6s cubic-bezier(...) 0.1s, transform 0.6s ease" → { opacity: {...}, transform: {...} }
@@ -89,13 +92,59 @@ export function describeChange(prop, from, to) {
   }
   if (prop === 'filter') return { text: `filter changes ${from} → ${to}`, from, to };
   if (prop === 'clipPath') return { text: 'is revealed with a clip-path animation', from, to };
-  if (prop === 'boxShadow') return { text: 'shadow changes (elevation)', from: hexColor(from), to: hexColor(to) };
+  if (prop === 'boxShadow') return { text: 'shadow changes (elevation)', from: hexColors(from), to: hexColors(to) };
   if (prop === 'width' || prop === 'height') {
     if (Math.abs(parseFloat(from) - parseFloat(to)) < 2) return null;
     return { text: `${prop} ${Math.round(parseFloat(from))}px → ${Math.round(parseFloat(to))}px`, from, to };
   }
   if (prop === 'borderRadius') return { text: `corner radius ${from} → ${to}`, from, to };
   return null;
+}
+
+/* ---------- scroll behaviour (pinned, scroll-driven sections) ---------- */
+
+const REVEAL_TEXT = { sheet: 'raises a detail sheet', drawer: 'opens a drawer', modal: 'opens a modal', 'full-screen panel': 'opens a full-screen panel' };
+const progressText = (p, slides) => {
+  if (!p) return '';
+  if (p.kind === 'counter') return `, with a counter (01 / ${String(p.count).padStart(2, '0')})`;
+  return `, with progress ${p.kind}${p.count && p.count !== slides ? ` (${p.count})` : ''}${p.vertical ? ' down the side' : ''}`;
+};
+
+// Scenes found on the page (content/scenes.js) and what clicks opened → blocks a
+// coding agent can build from:
+//   Pattern: pinned section, scroll-driven
+//   Length: 6300px of scroll, 10 slides, about 600px each
+//   On screen: one slide at a time, with progress dashes
+//   On click: "Open" raises a detail sheet
+export function describeScenes(data = {}) {
+  const blocks = [];
+  const reveals = data.reveals || [];
+  const clickLines = [...new Map(reveals.map((r) => [`${r.trigger}|${r.kind}`, `"${r.trigger}" ${REVEAL_TEXT[r.kind] || `opens a ${r.kind}`}${r.entrance ? ` (${r.entrance})` : ''}`])).values()];
+  for (const sc of data.scenes || []) {
+    const how = /GSAP/.test(sc.kind) ? 'GSAP ScrollTrigger pin' : /sticky/.test(sc.kind) ? 'position: sticky' : '';
+    const measured = sc.observed?.measuredPerSlide;
+    const per = measured || sc.perSlide;
+    const lines = [`Pattern: pinned section, scroll-driven${how ? ` (${how})` : ''}`];
+    lines.push(`Length: ${sc.length}px of scroll${sc.slides ? `, ${sc.slides} slides, about ${per}px each${measured ? ' (measured while recording)' : ' (from the layout)'}` : ''}`);
+    if (sc.layout) lines.push(`On screen: ${sc.layout.replace(/^one at a time/, 'one slide at a time')}${progressText(sc.progress, sc.slides)}`);
+    else if (sc.progress) lines.push(`On screen: the section stays put while its content changes${progressText(sc.progress, sc.slides)}`);
+    for (const c of clickLines) lines.push(`On click: ${c}`);
+    if (sc.observed?.scrolledThrough) {
+      const o = sc.observed;
+      lines.push(`Seen while recording: ${o.pinnedWhileScrolling ? 'stayed pinned' : 'scrolled'} over ${o.scrolledThrough}px${sc.slides ? `, ${o.slidesSeen} of ${sc.slides} slides shown` : ''}`);
+    }
+    blocks.push({ title: sc.title || sc.selector, selector: sc.selector, slideSelector: sc.slideSelector, lines, length: sc.length, slides: sc.slides });
+  }
+  if (data.timelines?.length) {
+    const types = [...new Set(data.timelines.map((t) => t.type))].join(' / ');
+    blocks.push({
+      title: 'CSS scroll-driven animations',
+      selector: data.timelines[0].selector,
+      lines: [`Pattern: animations tied to scroll position (animation-timeline: ${types})`, `On: ${data.timelines.slice(0, 4).map((t) => `\`${t.selector}\`${t.name ? ` (${t.name})` : ''}`).join(', ')}${data.timelines.length > 4 ? ` and ${data.timelines.length - 4} more` : ''}`],
+    });
+  }
+  if (!blocks.length && clickLines.length) blocks.push({ title: 'Interactions', lines: clickLines.map((c) => `On click: ${c}`) });
+  return blocks;
 }
 
 /* ---------- triggers ---------- */
@@ -114,6 +163,14 @@ function triggerFor(t, events, alreadyRunning) {
 }
 
 /* ---------- main ---------- */
+
+// Samples arrive every ~100ms while something animates; a pause longer than this ends the change.
+const RUN_GAP_MS = 600;
+export function firstRunEnd(series) {
+  let end = 1;
+  while (end + 1 < series.length && series[end + 1][0] - series[end][0] <= RUN_GAP_MS) end++;
+  return end;
+}
 
 function median(nums) {
   const s = [...nums].sort((a, b) => a - b);
@@ -170,8 +227,10 @@ export function analyzeMotion(data) {
   const groups = new Map();
   for (const c of data.changes || []) {
     const first = c.series[1];
-    const last = c.series[c.series.length - 1];
     const loop = isLoop(c.series);
+    // A hover in and out (A → B → A) is two changes: the effect is the first one.
+    // Measuring to the last change would report how long the pointer stayed.
+    const last = loop || c.prop === 'position' ? c.series[c.series.length - 1] : c.series[firstRunEnd(c.series)];
     const d = describeChange(c.prop, c.series[0][1], loop ? c.series[0][1] : last[1]);
     if (!d && !loop) continue;
     const tStart = first[0];
@@ -252,10 +311,13 @@ export function analyzeMotion(data) {
   const easings = [...new Set(effects.map((e) => e.easing).filter((x) => x && x !== 'linear'))];
   const scrolled = (data.scroll || []).length ? Math.abs(data.scroll.at(-1)[2] - data.scroll[0][2]) : 0;
   const triggers = [...new Set(effects.map((e) => e.trigger.type))];
+  const behaviour = describeScenes(data);
+  const pinned = behaviour.find((b) => b.slides || /pinned/.test(b.lines[0]));
+  const sceneText = pinned ? ` Pinned scroll section: ${pinned.length}px${pinned.slides ? `, ${pinned.slides} slides` : ''}.` : '';
   const summary = effects.length
-    ? `${effects.length} effect${effects.length === 1 ? '' : 's'} over ${(data.duration / 1000).toFixed(1)}s${scrolled ? `, scrolled ${scrolled}px` : ''}. Triggers: ${triggers.join(', ')}.`
-    : `No animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s. The recording and frames still show the visual result.`;
-  return { effects: effects.slice(0, 40), durations, easings, summary, scrolled, duration: data.duration };
+    ? `${effects.length} effect${effects.length === 1 ? '' : 's'} over ${(data.duration / 1000).toFixed(1)}s${scrolled ? `, scrolled ${scrolled}px` : ''}. Triggers: ${triggers.join(', ')}.${sceneText}`
+    : `${behaviour.length ? `No CSS animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s.${sceneText}` : `No animation was detected in the recorded area during ${(data.duration / 1000).toFixed(1)}s.`} The recording and frames show the visual result.`;
+  return { effects: effects.slice(0, 40), durations, easings, summary, scrolled, duration: data.duration, behaviour };
 }
 
 // "Fades in" and "moves up 40px" on the same elements at the same moment are one

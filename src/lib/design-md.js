@@ -2,6 +2,8 @@
 // measured on it (pin.site), plus helpers that summarise it for prompts.
 // Pure functions, no browser APIs.
 
+import { describeScenes } from './motion.js';
+
 const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const code = (v) => (v === undefined || v === null || v === '' ? '' : `\`${v}\``);
 
@@ -65,6 +67,46 @@ function radiusCharacter(sys) {
   return [full && 'pill-shaped controls', biggest && `${biggest}px rounded containers`].filter(Boolean).join(' and ') || 'rounded corners';
 }
 
+/* ---------- what a color is used on, theme, scroll behaviour ---------- */
+
+// "2 buttons, 1 link, 1 active state": why a color got its role.
+export function colorUses(c) {
+  const u = c?.uses;
+  if (!u) return '';
+  return [u.buttons && `${u.buttons} button${u.buttons === 1 ? '' : 's'}`, u.links && `${u.links} link${u.links === 1 ? '' : 's'}`, u.active && `${u.active} active state${u.active === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+}
+
+// "Captured in light mode … the site also has a dark theme …"
+export function themeLines(theme) {
+  if (!theme?.mode) return [];
+  const lines = [`Captured in **${theme.mode}** mode (the computer was set to ${theme.prefersDark ? 'dark' : 'light'}).`];
+  if (theme.otherTheme) {
+    const attr = Object.entries(theme.attrs || {})[0];
+    const how = [
+      theme.followsSystem && 'follows the system setting (`prefers-color-scheme`)',
+      theme.switchedBySelector && (attr ? `switches with \`${attr[0]}="${attr[1]}"\`` : 'switches with a class on the page'),
+      theme.toggle && `has a theme toggle${theme.toggle.label ? ` ("${theme.toggle.label}")` : ''}`,
+    ].filter(Boolean);
+    const stored = theme.stored ? ` and remembers the choice (${Object.entries(theme.stored).map(([k, v]) => `\`${k}=${v}\``).join(', ')})` : '';
+    lines.push(`The site also has a **${theme.otherTheme}** theme: it ${how.join(', ') || 'defines one in its CSS'}${stored}. It may open in ${theme.otherTheme} mode for someone else, so the screenshots show only one of the two.`);
+  }
+  return lines;
+}
+
+// Variables that differ between the two themes: [name, light, dark].
+export function themeVarRows(theme) {
+  const v = theme?.vars;
+  if (!v) return [];
+  const names = [...new Set([...Object.keys(v.light || {}), ...Object.keys(v.dark || {})])];
+  return names.filter((n) => (v.light?.[n] ?? '') !== (v.dark?.[n] ?? '')).slice(0, 30).map((n) => [n, v.light?.[n] ?? '—', v.dark?.[n] ?? '—']);
+}
+
+// Scroll behaviour blocks for one reference: measured in a recording, else read from the layout.
+export function behaviourOf(pin) {
+  if (pin.kind === 'recording') return pin.motionAnalysis?.behaviour || [];
+  return describeScenes(pin.analysis?.scrollScenes || siteOf(pin)?.scrollScenes || {});
+}
+
 /* ---------- one-paragraph summary ---------- */
 
 export function siteSummary(sys) {
@@ -104,10 +146,14 @@ function guidance(sys) {
   if (bg && text) rules.push(`Page background \`${bg.hex}\` with body text \`${text.hex}\` (contrast ${contrast(bg.hex.slice(0, 7), text.hex.slice(0, 7))}:1, ${wcag(contrast(bg.hex.slice(0, 7), text.hex.slice(0, 7)))}).`);
   if (primary) {
     const on = textOn(sys, primary.hex);
-    rules.push(`Use Primary \`${primary.hex}\` for main calls to action and brand blocks. Put \`${on.hex}\` text on it (contrast ${on.ratio}:1, ${wcag(on.ratio)}).`);
+    const uses = colorUses(primary);
+    rules.push(`Use Primary \`${primary.hex}\` for main calls to action and brand blocks${uses ? ` (the site uses it on ${uses})` : ''}. Put \`${on.hex}\` text on it (contrast ${on.ratio}:1, ${wcag(on.ratio)}).`);
   }
   const accents = byRole(sys, 'Accent');
   if (accents.length) rules.push(`Accents (${accents.map((a) => `\`${a.hex}\``).join(', ')}) are for highlights, badges and small details, not large areas.`);
+  const content = byRole(sys, 'Content');
+  if (content.length) rules.push(`Content colors (${content.map((a) => `\`${a.hex}\``).join(', ')}) fill one or two large areas (a feature card, an image backdrop). They belong to that content, not to the brand: don't use them for buttons or links.`);
+  if (sys.theme?.otherTheme) rules.push(`This was captured in ${sys.theme.mode} mode; the site also has a ${sys.theme.otherTheme} theme (see Theme). Build ${sys.theme.mode} unless asked otherwise.`);
   if (display && els.h1) rules.push(`Headings: ${display.family} ${els.h1.weight}${els.h1.transform ? `, ${els.h1.transform}` : ''}${els.h1.letterSpacing && els.h1.letterSpacing !== 'normal' ? `, letter-spacing ${els.h1.letterSpacing}` : ''}. The h1 is ${els.h1.size}.`);
   if (body && els.p) rules.push(`Body text: ${body.family} ${els.p.size}, line-height ${els.p.lineHeight}.`);
   if (sys.spacing?.base) rules.push(`Keep spacing on a ${sys.spacing.base}px grid: use multiples of ${sys.spacing.base}px for padding, margins and gaps.`);
@@ -134,6 +180,8 @@ export function buildSiteDesignMd(pin, opts = {}) {
   const out = [
     `# ${name}`,
     '',
+    '> **Measured** values were read from the live page. Color **roles**, token **names** and the spacing **base unit** are guessed by Refboard from how things are used.',
+    '',
     '## Overview',
     '',
     `- **Site:** ${pin.hostname} (${pin.url})`,
@@ -143,8 +191,9 @@ export function buildSiteDesignMd(pin, opts = {}) {
     '',
     '## Colors',
     '',
-    table(['Token', 'Value', 'Role', 'Text %', 'Background %'], sys.colors.map((c) => [code(c.token), code(c.hex), c.role, c.usage.text, c.usage.background])),
+    table(['Token', 'Value', 'Role (guessed)', 'Used on', 'Text %', 'Background %'], sys.colors.map((c) => [code(c.token), code(c.hex), c.role, colorUses(c), c.usage.text, c.usage.background])),
     '',
+    ...(sys.theme?.mode ? ['## Theme', '', ...themeLines(sys.theme), '', ...(themeVarRows(sys.theme).length ? [table(['Variable', 'Light', 'Dark'], themeVarRows(sys.theme).map(([n, l, d]) => [code(n), code(l), code(d)])), ''] : [])] : []),
     '## Typography',
     '',
     '### Font families',
@@ -163,9 +212,14 @@ export function buildSiteDesignMd(pin, opts = {}) {
   if (t.weights?.length) out.push(`**Weight scale:** ${t.weights.join(', ')}`, '');
   if (t.lineHeights?.length) out.push(`**Line-height ratios:** ${t.lineHeights.join(', ')}`, '');
 
-  out.push('## Spacing', '', sys.spacing?.base ? `Base unit: **${sys.spacing.base}px**. Values in use:` : 'Values in use:', '', (sys.spacing?.scale || []).map(code).join(' '), '');
+  out.push('## Spacing', '', sys.spacing?.base ? `Base unit: **${sys.spacing.base}px** (guessed from the values below, which are measured):` : 'Values in use:', '', (sys.spacing?.scale || []).map(code).join(' '), '');
   if (sys.radius?.length) out.push('## Border radius', '', table(['Value', 'Uses'], sys.radius.map((r) => [code(r.value), r.count])), '');
   if (sys.shadows?.length) out.push('## Elevation', '', table(['Token', 'Value', 'Uses'], sys.shadows.map((s) => [code(s.name), code(s.value), s.count])), '');
+  const scenes = describeScenes(sys.scrollScenes || {});
+  if (scenes.length) {
+    out.push('## Scroll behaviour', '', 'Read from the page layout (a recording also measures it while you scroll).', '');
+    for (const b of scenes) out.push(`\`${b.selector}\`${b.title ? ` (${b.title})` : ''}`, '', '```', ...b.lines, '```', '');
+  }
   const m = sys.motion || {};
   if (m.durations?.length || m.animations?.length) {
     out.push('## Motion', '');

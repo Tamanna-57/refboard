@@ -108,6 +108,7 @@
       }
     }
     s.cursor = (s.lastIndex + 1) % Math.max(1, n);
+    s.sceneTracker?.sample(t);
   }
 
   function onEvent(e) {
@@ -137,7 +138,7 @@
         ${window.__refboardUi?.css || ''}
         .pill { display: flex; align-items: center; gap: 8px; background: var(--rb-ink, #17101f); color: #fff; border-radius: var(--rb-r-pill, 999px); padding: 6px 6px 6px 12px;
                 font-size: var(--rb-fs-sm, 12px); font-weight: 600; box-shadow: var(--rb-shadow); }
-        .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rb-rec, #ff3b30); animation: blink 1s infinite; }
+        .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rb-rec, #ff3b30); animation: blink 1s steps(1, end) infinite; }
         @keyframes blink { 50% { opacity: .3 } }
         .btn.dark { border-radius: var(--rb-r-pill, 999px); padding: 4px 10px; }
         small { color: var(--rb-on-ink-2, #b9a9d6); font-weight: 500; }
@@ -154,11 +155,16 @@
     const free = spots.find(([x, y]) => !intersects({ left: x, top: y, right: x + w, bottom: y + h }, rect));
     if (free) Object.assign(host.style, { left: free[0] + 'px', top: free[1] + 'px' });
     else host.style.display = 'none';
+    // The pill is in the recorded tab: change it as rarely as possible (a smooth
+    // blink or a needless repaint makes the page produce, and Refboard capture,
+    // extra frames). The dot blinks in two steps, the time changes once a second.
     const started = Date.now();
+    const time = root.querySelector('.time');
     const timer = setInterval(() => {
       const s = Math.floor((Date.now() - started) / 1000);
-      root.querySelector('.time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    }, 500);
+      const text = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (time.textContent !== text) time.textContent = text;
+    }, 250);
     return () => {
       clearInterval(timer);
       host.remove();
@@ -204,6 +210,13 @@
         const target = a.effect?.target;
         if (target && !target.closest?.('refboard-picker, refboard-rec')) state.animations.push({ ...animationInfo(a, state.t0), seenAt: 0, alreadyRunning: true });
       }
+      // Pinned, scroll-driven sections and what clicks open (src/content/scenes.js).
+      const live = window.__refboardScenes?.findLive();
+      if (live) {
+        state.sceneTracker = window.__refboardScenes.tracker(live.scenes);
+        state.timelines = live.timelines;
+        state.clicks = window.__refboardScenes.watchClicks();
+      }
       state.timer = setInterval(sample, SAMPLE_MS);
       for (const type of ['scroll', 'mouseover', 'click']) window.addEventListener(type, onEvent, { capture: true, passive: true });
       state.stopIndicator = indicator(box, () => chrome.runtime.sendMessage({ type: 'recStop' }), shortcut);
@@ -247,6 +260,7 @@
         }
       }
       return {
+        startedAt: s.startedAt,
         duration: Math.round(performance.now() - s.t0),
         rect: s.rect,
         viewport: s.viewport,
@@ -255,6 +269,9 @@
         changes: changes.slice(0, 300),
         events: s.events,
         scroll: s.scroll.filter((_, i) => i % 3 === 0),
+        scenes: s.sceneTracker?.result() || [],
+        timelines: s.timelines || [],
+        reveals: s.clicks?.stop() || [],
       };
     },
 

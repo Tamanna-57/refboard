@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeMotion, parseTransform, parseTransitions, describeChange } from '../src/lib/motion.js';
+import { analyzeMotion, parseTransform, parseTransitions, describeChange, firstRunEnd } from '../src/lib/motion.js';
 
 // What content/motion.js records for a scroll reveal: 3 cards fade up one after another.
 export const revealMotion = {
@@ -57,4 +57,18 @@ test('loops and hover transitions are recognised', () => {
 
 test('no data is handled', () => {
   assert.equal(analyzeMotion(null).effects.length, 0);
+});
+
+test('a hover in and out is measured as the hover change, not the time spent hovering', () => {
+  const hover = {
+    duration: 9000, events: [{ t: 2050, type: 'hover', target: 'div.card', text: 'Sorted for you' }], scroll: [], animations: [],
+    changes: [{ selector: 'div.card', text: 'Sorted for you', prop: 'boxShadow', transition: 'opacity 0.6s ease-out', samples: 3,
+      series: [[0, 'none'], [2100, 'rgba(0, 0, 0, 0.3) 0px 18px 40px -18px'], [8200, 'none']] }],
+  };
+  assert.equal(firstRunEnd(hover.changes[0].series), 1);
+  const [e] = analyzeMotion(hover).effects;
+  assert.equal(e.trigger.type, 'hover');
+  assert.equal(e.duration, 100);
+  assert.equal(e.to, '#0000004d 0px 18px 40px -18px');
+  assert.match(e.css, /:hover \{\n  box-shadow: #0000004d 0px 18px 40px -18px;/);
 });

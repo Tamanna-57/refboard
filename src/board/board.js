@@ -5,7 +5,7 @@ import { buildSiteDesignMd, siteOf, siteSummary } from '../lib/design-md.js';
 import { createZip, dataUrlToBytes } from '../lib/zip.js';
 import { getRoot, setRoot, folderStatus, requestAccess, writeProjectFiles } from '../lib/fsstore.js';
 import { downloadFiles, downloadPath, mimeFor, ROOT } from '../lib/downloads.js';
-import { buildProjectFiles } from '../lib/project-docs.js';
+import { buildProjectFiles, motionWithoutRecording } from '../lib/project-docs.js';
 import { analyzeMotion } from '../lib/motion.js';
 import { readZip } from '../lib/unzip.js';
 import { projectsInZip, projectsInFolder, importProject } from '../lib/share.js';
@@ -60,7 +60,7 @@ function visiblePins() {
     if (state.board !== 'all' && p.boardId !== state.board) return false;
     if (state.tag && !p.tags?.includes(state.tag)) return false;
     for (const c of state.categories) if (!p.categories?.includes(c)) return false;
-    if (q && ![p.title, p.note, p.hostname, p.url, ...(p.tags || [])].join(' ').toLowerCase().includes(q)) return false;
+    if (q && ![p.title, p.note, p.ignore, p.useFor, p.hostname, p.url, ...(p.tags || [])].join(' ').toLowerCase().includes(q)) return false;
     return true;
   });
 }
@@ -114,6 +114,7 @@ function renderToolbar() {
     ? `${board.id === state.activeId ? '<span class="badge-active">Active project</span>' : '<button class="link small" id="set-active">Set as active project</button>'}<button class="folder-path" id="show-project" title="Show in folder">${ICONS.folder} ${esc(where(board))}</button>`
     : '';
   $('#board-actions').hidden = !board || board.id === db.DEFAULT_BOARD.id;
+  $('#own-tokens').textContent = board?.ownTokens ? 'Your tokens ✓' : 'Your tokens';
   const build = $('#build');
   build.hidden = !board;
   build.disabled = !state.pins.some((p) => p.boardId === board?.id);
@@ -228,6 +229,19 @@ function ask({ title, text = '', input = null, confirm = 'OK', danger = false })
   });
 }
 
+// A still can't show motion: if a reference is about motion and its site has no
+// recording, say so before building or downloading. Resolves true to go ahead.
+async function okWithoutRecordings(pins, confirm) {
+  const missing = motionWithoutRecording(pins);
+  if (!missing.length) return true;
+  const names = missing.slice(0, 3).map((p) => `“${p.title}”`).join(', ') + (missing.length > 3 ? ` and ${missing.length - 3} more` : '');
+  return !!(await ask({
+    title: `${missing.length === 1 ? 'A reference about motion has' : `${missing.length} references about motion have`} no recording`,
+    text: `${names}: Claude can't see movement in a screenshot. Record it on the site (Ctrl+Shift+E, or "Record this area" when saving), or go ahead without it.`,
+    confirm,
+  }));
+}
+
 // Writing media to disk happens in the background worker (downloads or the chosen folder).
 const persist = (id) => chrome.runtime.sendMessage({ type: 'persistPin', id }).then((r) => r?.synced).catch(() => false);
 const unpersist = (pin) => chrome.runtime.sendMessage({ type: 'unpersistPin', downloads: pin.downloads, files: pin.files }).catch(() => {});
@@ -308,6 +322,45 @@ $('#new-board').onclick = async () => {
   await chrome.storage.local.set({ activeProjectId: board.id });
   await load();
   toast(`“${board.name}” is now the active project`);
+};
+
+// The project's own tokens.css: Build and Export compare the reference tokens with it.
+$('#own-tokens').onclick = () => {
+  const board = state.boards.find((b) => b.id === state.board);
+  if (!board) return;
+  const dlg = $('#ask');
+  dlg.classList.add('tokens');
+  dlg.innerHTML = `
+    <form method="dialog" class="ask">
+      <h2 id="ask-title">Your project’s tokens</h2>
+      <p>Paste your <code>tokens.css</code> (or any CSS with <code>--variables</code>). Build and Export then add <code>tokens.diff.md</code>: which reference tokens you already have, which are new, and which conflict with yours.</p>
+      <textarea class="input code" name="tokens" spellcheck="false" aria-label="Your tokens.css" placeholder=":root {&#10;  --color-primary: #f3b44a;&#10;  --font-sans: &quot;General Sans&quot;, sans-serif;&#10;}">${esc(board.ownTokens || '')}</textarea>
+      <div class="ask-actions">
+        ${board.ownTokens ? '<button type="button" class="btn" data-clear>Remove</button><span class="spacer"></span>' : ''}
+        <button type="button" class="btn" data-cancel>Cancel</button>
+        <button class="btn primary" value="ok">Save</button>
+      </div>
+    </form>`;
+  dlg.setAttribute('aria-labelledby', 'ask-title');
+  const before = document.activeElement;
+  const done = async (text) => {
+    await db.updateBoard(board, { ownTokens: text });
+    await load();
+    toast(text ? 'Saved. Build or Export adds tokens.diff.md' : 'Removed your tokens');
+  };
+  $('[data-cancel]', dlg).onclick = () => dlg.close('');
+  $('[data-clear]', dlg)?.addEventListener('click', () => {
+    dlg.close('');
+    done('');
+  });
+  dlg.onclose = () => {
+    dlg.classList.remove('tokens');
+    before?.focus?.();
+    if (dlg.returnValue === 'ok') done($('[name=tokens]', dlg).value.trim().slice(0, 50000));
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+  $('[name=tokens]', dlg).focus();
 };
 
 $('#rename-board').onclick = async () => {
@@ -391,6 +444,24 @@ $('#generate').onclick = () => {
     ? state.selected.map((id) => state.pins.find((p) => p.id === id)).filter(Boolean)
     : visiblePins().slice().reverse();
   openExport(pins);
+};
+
+// Phone views need access to the sites you save from: ask when it's switched on.
+const phoneToggle = $('#phone-view');
+(async () => {
+  const { phoneView } = await chrome.storage.local.get('phoneView');
+  phoneToggle.checked = !!phoneView && (await chrome.permissions.contains({ origins: ['<all_urls>'] }));
+})();
+phoneToggle.onchange = async () => {
+  if (!phoneToggle.checked) {
+    await chrome.storage.local.set({ phoneView: false });
+    await chrome.permissions.remove({ origins: ['<all_urls>'] }).catch(() => {});
+    return toast('Phone views are off');
+  }
+  const granted = await chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false);
+  phoneToggle.checked = granted;
+  await chrome.storage.local.set({ phoneView: granted });
+  toast(granted ? 'Each page or section you save now gets a phone view (390px) too' : 'Phone views need access to sites; nothing changed');
 };
 
 $('#export').onclick = async () => {
@@ -479,6 +550,7 @@ $('#build').onclick = async () => {
   const board = state.boards.find((b) => b.id === state.board);
   if (!board) return;
   if (state.mode === 'folder' && !(await ensureFolder())) return toast('Reconnect the folder first, or use Export');
+  if (!(await okWithoutRecordings(state.pins.filter((x) => x.boardId === board.id), 'Build anyway'))) return;
   const btn = $('#build');
   btn.disabled = true;
   btn.textContent = 'Building…';
@@ -712,7 +784,9 @@ function detailsTab(pin) {
   return `
     <div class="source">${esc(pin.pageTitle || '')}<br><a href="${esc(safeHttp(pin.url))}" target="_blank" rel="noopener">${esc(pin.url)}</a></div>
     <label class="field"><span>Title</span><input class="input" name="title" value="${esc(pin.title)}"></label>
-    <label class="field"><span>What do you want to use from this?</span><textarea class="input" name="note" rows="4">${esc(pin.note)}</textarea></label>
+    <label class="field"><span>Take</span><textarea class="input" name="note" rows="3" placeholder="What to take from this, e.g. projects changing as I scroll">${esc(pin.note)}</textarea></label>
+    <label class="field"><span>Ignore</span><input class="input" name="ignore" value="${esc(pin.ignore || '')}" placeholder="e.g. their colors and dark theme"></label>
+    <label class="field"><span>Use it for</span><input class="input" name="useFor" value="${esc(pin.useFor || '')}" placeholder="e.g. my Work section"></label>
     <div class="field"><span id="focus-label">Focus</span><div class="chips" role="group" aria-labelledby="focus-label">${CATEGORIES.map((c) => `<button type="button" class="chip" data-cat="${c}" aria-pressed="${!!pin.categories?.includes(c)}">${c}</button>`).join('')}</div></div>
     <label class="field"><span>Tags</span><input class="input" name="tags" value="${esc((pin.tags || []).join(', '))}" placeholder="comma separated"></label>
     <label class="field"><span>Project</span><select class="input" name="board">${state.boards.map((b) => `<option value="${esc(b.id)}" ${b.id === pin.boardId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
@@ -828,6 +902,8 @@ async function openDetail(id, tab = 'details', { focusTab = false } = {}) {
         ...fresh,
         title: $('[name=title]', dlg).value.trim() || fresh.title,
         note: $('[name=note]', dlg).value.trim(),
+        ignore: $('[name=ignore]', dlg).value.trim(),
+        useFor: $('[name=useFor]', dlg).value.trim(),
         tags: $('[name=tags]', dlg).value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean),
         categories: [...dlg.querySelectorAll('[data-cat][aria-pressed="true"]')].map((b) => b.dataset.cat),
         boardId,
@@ -905,7 +981,7 @@ function openExport(pins) {
     <div class="modal-body">
       <div class="gen-options">
         <label class="field project"><span>Project name</span><input class="input" name="project" placeholder="e.g. Acme dashboard" value="${esc(oneBoard && oneBoard.id !== db.DEFAULT_BOARD.id ? oneBoard.name : '')}"></label>
-        <label class="check-label"><input type="checkbox" name="site" checked> Each site's full design system</label>
+        <label class="check-label"><input type="checkbox" name="site" ${new Set(pins.filter((p) => !p.phoneOf).map((p) => p.hostname)).size > 1 ? 'checked' : ''}> Each site's full design system <small>(with one site it repeats DESIGN.md)</small></label>
         <label class="check-label"><input type="checkbox" name="html" ${hasHtml ? '' : 'disabled'}> HTML of picked sections</label>
         <label class="check-label"><input type="checkbox" name="designmd" ${hasDesignMd ? 'checked' : 'disabled'}> Attached DESIGN.md files</label>
         <label class="check-label"><input type="checkbox" name="videos" ${recordings.length ? '' : 'disabled'}> Videos${recordings.length ? ` (${plural(recordings.length, 'recording')}, bigger ZIP)` : ''}</label>
@@ -984,6 +1060,7 @@ function openExport(pins) {
     if (act === 'md') download(tab, output.value, tab.endsWith('.css') ? 'text/css' : 'text/markdown');
     if (act === 'zip') {
       const btn = e.target.closest('[data-act]');
+      if (!(await okWithoutRecordings(exportPins(), 'Download anyway'))) return;
       btn.disabled = true;
       try {
         const o = opts();

@@ -61,7 +61,12 @@
       .foot .btn, .done .row .btn { flex: 1; padding: 9px 12px; }
       .shot { width: 100%; max-height: 140px; object-fit: contain; background: var(--rb-surface-2); border-radius: var(--rb-r-md); display: block; }
       .lbl { display: block; font-size: var(--rb-fs-sm); font-weight: 500; color: var(--rb-text-3); margin: 12px 0 5px; }
-      textarea.input { min-height: 72px; resize: vertical; line-height: 1.45; }
+      textarea.input { min-height: 52px; resize: vertical; line-height: 1.45; }
+      .suggest { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 8px 8px 12px; border-radius: var(--rb-r-md);
+                 background: var(--rb-surface-2); font-size: var(--rb-fs-sm); color: var(--rb-text-2); }
+      .suggest[hidden] { display: none; }
+      .suggest span { flex: 1; }
+      .suggest .btn { padding: 6px 10px; white-space: nowrap; }
       .chips { display: flex; flex-wrap: wrap; gap: 6px; }
       .meta { font: var(--rb-fs-xs) var(--rb-mono); color: var(--rb-text-3); margin-top: 10px; word-break: break-all; }
       .swatches { display: flex; gap: 4px; margin-top: 10px; flex-wrap: wrap; }
@@ -364,7 +369,7 @@
   }
 
   // Screenshot first (so it shows exactly what was selected), then measure.
-  async function capture(r, measure) {
+  async function capture(r, measure, rectNow) {
     stopPicking(); // hide our UI so it is not in the screenshot
     // Keep the (invisible) overlay under the cursor until we're done. Without it the
     // page sees a hover, and we'd save colors from halfway through a transition.
@@ -383,7 +388,7 @@
     }
     if (shot === null) return; // extension was reloaded; notice already shown
     if (!data) return showNotice(`The screenshot didn't work: ${shot?.error || 'unknown error'}`, { repick: true });
-    showPanel(data, shot);
+    showPanel(data, shot, rectNow);
   }
 
   // Record mode: hand the chosen area to the background worker and get out of the way.
@@ -407,13 +412,16 @@
 
   function pickElement(el) {
     if (MODE === 'record') return startRecordingArea(el.getBoundingClientRect(), describe(el)[0]);
-    capture(el.getBoundingClientRect(), () => window.__refboardAnalyze.element(el));
+    capture(el.getBoundingClientRect(), () => window.__refboardAnalyze.element(el), () => el.getBoundingClientRect());
   }
 
   function pickRegion(r) {
     if (MODE === 'record') return startRecordingArea(r, 'selected area');
     const container = containerFor(r);
     const inner = elementAt(r.left + r.width / 2, r.top + r.height / 2);
+    const at = { x: scrollX, y: scrollY };
+    // The drawn box where it is now, if the page was scrolled since.
+    const rectNow = () => new DOMRect(r.left - (scrollX - at.x), r.top - (scrollY - at.y), r.width, r.height);
     capture(r, () => {
       const data = window.__refboardAnalyze.element(container);
       data.analysis.size = { width: Math.round(r.width), height: Math.round(r.height) };
@@ -422,10 +430,13 @@
       const text = (inner?.closest('section, article, li, div') || inner)?.innerText?.trim().split('\n')[0] || '';
       data.title = text ? `Area: ${text.slice(0, 50)}` : 'Selected area';
       return data;
-    });
+    }, rectNow);
   }
 
-  async function showPanel(data, shot) {
+  // Notes about movement are better served by a recording than a still.
+  const MOTION_WORDS = /\b(anim\w*|scroll\w*|motion|hover\w*|transition\w*|parallax|sticky|pin(ned)?|reveal\w*|fade\w*|slid\w*|carousel|marquee|stagger\w*|easing|bounc\w*|spring\w*|morph\w*)\b/i;
+
+  async function showPanel(data, shot, rectNow) {
     const { boards = [], lastBoardId } = (await send({ type: 'getBoards' })) || {};
     const panel = document.createElement('div');
     panel.className = 'panel';
@@ -437,8 +448,13 @@
         ${shot?.image ? `<img class="shot" alt="Screenshot of the selected area">` : ''}
         <label class="lbl" for="rb-title">Title</label>
         <input class="input" id="rb-title">
-        <label class="lbl" for="rb-note">What do you want to use from this?</label>
-        <textarea class="input" id="rb-note" placeholder="e.g. The way the nav shrinks into a pill on scroll, and the blurred background"></textarea>
+        <label class="lbl" for="rb-note">Take</label>
+        <textarea class="input" id="rb-note" placeholder="e.g. projects changing as I scroll"></textarea>
+        <label class="lbl" for="rb-ignore">Ignore</label>
+        <input class="input" id="rb-ignore" placeholder="e.g. their colors and dark theme">
+        <label class="lbl" for="rb-use">Use it for</label>
+        <input class="input" id="rb-use" placeholder="e.g. my Work section">
+        <div class="suggest" role="status" hidden><span>This is about motion. Record it?</span><button type="button" class="btn" data-act="record">Record this area</button></div>
         <span class="lbl" id="rb-focus">Focus</span>
         <div class="chips" role="group" aria-labelledby="rb-focus"></div>
         <label class="lbl" for="rb-tags">Tags</label>
@@ -498,8 +514,15 @@
     $('[data-act="repick"]').onclick = repick;
     $('#rb-note').focus();
 
-    $('[data-act="save"]').onclick = async () => {
-      const btn = $('[data-act="save"]');
+    const suggest = $('.suggest');
+    const updateSuggest = () => {
+      const animation = [...panel.querySelectorAll('.chip[aria-pressed="true"]')].some((b) => b.textContent === 'Animation');
+      suggest.hidden = !(animation || MOTION_WORDS.test(`${$('#rb-note').value} ${$('#rb-use').value}`));
+    };
+    for (const sel of ['#rb-note', '#rb-use']) $(sel).addEventListener('input', updateSuggest);
+    $('.chips').addEventListener('click', () => setTimeout(updateSuggest));
+
+    const save = async (btn) => {
       btn.disabled = true;
       btn.textContent = 'Saving…';
       const res = await send({
@@ -509,6 +532,8 @@
           kind: 'element',
           title: $('#rb-title').value.trim() || data.title,
           note: $('#rb-note').value.trim(),
+          ignore: $('#rb-ignore').value.trim(),
+          useFor: $('#rb-use').value.trim(),
           categories: [...panel.querySelectorAll('.chip[aria-pressed="true"]')].map((b) => b.textContent),
           tags: $('#rb-tags').value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean),
           board: select.value === '__new' ? '__new:' + (newBoard.value.trim() || 'Untitled') : select.value,
@@ -517,13 +542,23 @@
       });
       if (!res?.ok) {
         btn.disabled = false;
-        btn.textContent = 'Save';
+        btn.textContent = btn.dataset.label;
         const err = $('.error');
         err.hidden = false;
         err.textContent = res?.error || 'Could not save. Try again.';
-        return;
+        return null;
       }
-      showSaved(panel, res.id, select.value === '__new' ? newBoard.value.trim() || 'Untitled' : select.selectedOptions[0]?.text || 'your project');
+      return res;
+    };
+    for (const b of panel.querySelectorAll('[data-act="save"], [data-act="record"]')) b.dataset.label = b.textContent;
+    $('[data-act="save"]').onclick = async (e) => {
+      const res = await save(e.currentTarget);
+      if (res) showSaved(panel, res.id, select.value === '__new' ? newBoard.value.trim() || 'Untitled' : select.selectedOptions[0]?.text || 'your project');
+    };
+    // Save the still, then record the same area (scroll or hover to show the motion).
+    $('[data-act="record"]').onclick = async (e) => {
+      const res = await save(e.currentTarget);
+      if (res && rectNow) startRecordingArea(rectNow(), $('#rb-title').value.trim() || data.title);
     };
   }
 

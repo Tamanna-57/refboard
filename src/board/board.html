@@ -33,6 +33,9 @@
     </section>
 
     <footer>
+      <label class="toggle" title="After you save a page or section, Refboard opens the same page 390px wide for a moment and saves that view too. Asks once for access to sites.">
+        <input type="checkbox" id="phone-view"> Save a phone view too
+      </label>
       <button class="link" id="open-folder" title="A project folder from a teammate or a Git repo, or your Refboard folder after Chrome data was cleared">Open project folder…</button>
       <button class="link" id="import-zip" title="A ZIP made with Export">Import project ZIP…</button>
       <button class="link" id="export">Export backup</button>
@@ -51,6 +54,7 @@
           <div class="subtitle" id="board-subtitle"></div>
         </div>
         <div class="board-actions" id="board-actions" hidden>
+          <button class="btn" id="own-tokens" title="Paste your project's tokens.css: Build and Export then say which tokens you already have">Your tokens</button>
           <button class="btn" id="rename-board">Rename</button>
           <button class="btn danger" id="delete-board">Delete project</button>
         </div>

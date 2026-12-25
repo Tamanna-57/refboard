@@ -49,6 +49,13 @@
   }
 
   const hex2 = (n) => n.toString(16).padStart(2, '0');
+  // "#22864a" / "#22864a80" → { r, g, b, a }
+  const fromHex = (h) => {
+    const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(h || '');
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: m[2] ? parseInt(m[2], 16) / 255 : 1 };
+  };
   const toHex = (c) => '#' + hex2(c.r) + hex2(c.g) + hex2(c.b) + (c.a < 1 ? hex2(Math.round(c.a * 255)) : '');
 
   function luminance({ r, g, b }) {
@@ -78,26 +85,28 @@
       .join(', ');
   }
 
-  // Calls fn(rule, selector) for every rule the page can read: inside @media,
-  // @layer, @supports, @import and CSS nesting, with nested selectors resolved.
+  // Calls fn(rule, selector, conditions) for every rule the page can read: inside
+  // @media, @layer, @supports, @import and CSS nesting, with nested selectors
+  // resolved; conditions is the text of the @media/@supports rules around it.
   // Stylesheets served from another domain can't be read (the browser blocks it).
   function eachRule(fn) {
-    const visit = (rules, depth, parentSel) => {
+    const visit = (rules, depth, parentSel, cond) => {
       for (const rule of rules || []) {
         const sel = rule.selectorText ? (parentSel ? nestSelector(rule.selectorText, parentSel) : rule.selectorText) : null;
-        fn(rule, sel);
+        fn(rule, sel, cond);
         if (depth >= 6) continue;
+        const inner = rule.conditionText || rule.media?.mediaText ? `${cond} ${rule.conditionText || rule.media.mediaText}`.trim() : cond;
         try {
-          if (rule.styleSheet) visit(rule.styleSheet.cssRules, depth + 1, parentSel);
+          if (rule.styleSheet) visit(rule.styleSheet.cssRules, depth + 1, parentSel, inner);
         } catch {
           /* cross-origin @import */
         }
-        if (rule.cssRules?.length && !(rule instanceof CSSKeyframesRule)) visit(rule.cssRules, depth + 1, sel || parentSel);
+        if (rule.cssRules?.length && !(rule instanceof CSSKeyframesRule)) visit(rule.cssRules, depth + 1, sel || parentSel, inner);
       }
     };
     for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
       try {
-        visit(sheet.cssRules, 0, '');
+        visit(sheet.cssRules, 0, '', sheet.media?.mediaText || '');
       } catch {
         /* cross-origin stylesheet */
       }
@@ -139,6 +148,14 @@
     return n;
   }
 
+  // The current tab, page, slide or option: aria states, or the usual class names.
+  const ACTIVE_CLASS = /(^|[\s_-])(active|is-active|selected|is-selected|current|is-current)($|[\s_-])/i;
+  const isActiveEl = (el) => {
+    const cur = el.getAttribute('aria-current');
+    return (cur && cur !== 'false') || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-pressed') === 'true' ||
+      ACTIVE_CLASS.test(typeof el.className === 'string' ? el.className : el.className?.baseVal || '');
+  };
+
   const primaryFamily = (stack) => stack.split(',')[0].trim().replace(/^["']|["']$/g, '');
   const sampleText = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
 
@@ -168,14 +185,31 @@
     let textElements = 0;
     let truncated = false;
 
+    const entryFor = (c) => {
+      const key = toHex(c);
+      const e = colors.get(key) || { c, hex: key, text: 0, bg: 0, border: 0, tags: new Set(), use: 0, uses: { button: 0, link: 0, active: 0, onButton: 0 }, bgEls: 0, maxArea: 0 };
+      colors.set(key, e);
+      return e;
+    };
     const addColor = (value, kind, weight, tag) => {
       const c = parseColor(value);
       if (!c) return;
-      const key = toHex(c);
-      const e = colors.get(key) || { c, hex: key, text: 0, bg: 0, border: 0, tags: new Set() };
+      const e = entryFor(c);
       e[kind] += weight;
+      if (kind === 'bg') {
+        e.bgEls++;
+        e.maxArea = Math.max(e.maxArea, weight);
+      }
       if (tag) e.tags.add(tag);
-      colors.set(key, e);
+    };
+    // How a color is used, not how much of the page it covers: buttons, links and
+    // active/selected states are what a brand puts its color on.
+    const addUse = (value, kind, weight) => {
+      const c = parseColor(value);
+      if (!c) return;
+      const e = entryFor(c);
+      e.use += weight;
+      e.uses[kind]++;
     };
 
     // Depth-first, in page order, also into web components' (open) shadow roots.
@@ -257,8 +291,17 @@
         if (isButtonish && (hasBg || hasBorder) && rect.height >= 24 && rect.height <= 90 && rect.width < 420 && parseFloat(s.paddingLeft) >= 6 && text()) {
           const sig = componentStyles(s, ['background-color', 'color', 'border', 'border-radius', 'padding', 'font-family', 'font-size', 'font-weight', 'text-transform', 'letter-spacing', 'box-shadow']);
           buttons.add(JSON.stringify(sig), 1, { sample: sampleText(el), height: Math.round(rect.height), el });
+          if (hasBg) addUse(s.backgroundColor, 'button', 3);
+          else addUse(s.borderTopColor, 'button', 2);
+          addUse(s.color, 'onButton', 0.5); // the label color: counts a little, but isn't "used on buttons"
         } else if (tag === 'a' && !hasBg && textLen > 0) {
           links.add(JSON.stringify(componentStyles(s, ['color', 'font-weight', 'text-decoration-line', 'text-underline-offset'])), 1, { sample: sampleText(el), el });
+          addUse(s.color, 'link', 1);
+        }
+        if (isActiveEl(el)) {
+          if (hasBg) addUse(s.backgroundColor, 'active', 2);
+          addUse(s.color, 'active', 1);
+          if (hasBorder) addUse(s.borderTopColor, 'active', 1);
         }
         if ((tag === 'input' && !/hidden|checkbox|radio|submit|button|range|file|color/.test(el.type)) || tag === 'textarea' || tag === 'select') {
           inputs.add(JSON.stringify(componentStyles(s, ['background-color', 'color', 'border', 'border-radius', 'padding', 'font-size', 'height', 'box-shadow'])), 1, { height: Math.round(rect.height), el });
@@ -274,8 +317,11 @@
       if (el.tagName.toLowerCase() !== 'svg') pushChildren(el);
     }
 
+    // The most used filled button's color is the strongest hint of the brand color.
+    const brandHint = buttons.top().map((e) => fromHex(JSON.parse(e.value)['background-color'])).find((c) => c && c.a >= 0.5 && saturation(c) > 0.35 && luminance(c) < 0.92);
+
     return {
-      colors: semanticColors(colors, root),
+      colors: semanticColors(colors, root, brandHint),
       typography: typography(families, typeScale, weights, lineHeights, letterSpacings, textElements),
       spacing: spacingScale(spacing),
       radius: radii.top(8).map((e) => ({ value: e.value === 'full' ? '9999px' : `${e.value}px`, count: e.count, full: e.value === 'full' }))
@@ -385,7 +431,7 @@
 
   /* ---------- colors → semantic roles ---------- */
 
-  function semanticColors(map, root) {
+  function semanticColors(map, root, brandHint) {
     // Merge near-duplicates (e.g. #ffffff vs #fefefe) into the more used one.
     const all = [...map.values()].map((e) => ({ ...e, total: e.text * 400 + e.bg + e.border * 300 }));
     all.sort((a, b) => b.total - a.total);
@@ -397,15 +443,27 @@
         twin.bg += e.bg;
         twin.border += e.border;
         twin.total += e.total;
+        twin.use += e.use;
+        for (const k in e.uses) twin.uses[k] += e.uses[k];
+        twin.bgEls += e.bgEls;
+        twin.maxArea = Math.max(twin.maxArea, e.maxArea);
         e.tags.forEach((t) => twin.tags.add(t));
       } else kept.push(e);
     }
 
     // The page background is the biggest background area (or white by default).
-    let pageBg = kept.filter((e) => e.bg > 0).sort((a, b) => b.bg - a.bg)[0];
-    if (!pageBg && root === document.body) {
-      pageBg = { c: { r: 255, g: 255, b: 255, a: 1 }, hex: '#ffffff', text: 0, bg: 1, border: 0, total: 1, tags: new Set(['html']) };
-      kept.push(pageBg);
+    // A section's background is the color behind it, which often comes from a
+    // parent: otherwise its biggest filled element (say, a button) would be taken for it.
+    let pageBg = root === document.body ? kept.filter((e) => e.bg > 0).sort((a, b) => b.bg - a.bg)[0] : null;
+    if (!pageBg) {
+      let c = null;
+      for (let n = root; n && n.nodeType === 1 && !c; n = n.parentElement) c = parseColor(getComputedStyle(n).backgroundColor);
+      c ||= { r: 255, g: 255, b: 255, a: 1 };
+      pageBg = kept.find((k) => colorDistance(k.c, c) < 12);
+      if (!pageBg) {
+        pageBg = { c, hex: toHex(c), text: 0, bg: 1, border: 0, total: 1, tags: new Set(['html']), use: 0, uses: { button: 0, link: 0, active: 0, onButton: 0 }, bgEls: 1, maxArea: 0 };
+        kept.push(pageBg);
+      }
     }
 
     const totalText = kept.reduce((s, e) => s + e.text, 0) || 1;
@@ -416,10 +474,17 @@
     const saturated = kept
       .filter((e) => e.c.a >= 0.5 && saturation(e.c) > 0.35 && luminance(e.c) < 0.92 && !darkText(e) && e !== pageBg)
       .sort((a, b) => (b.bg / totalBg) * 2 + b.text / totalText - ((a.bg / totalBg) * 2 + a.text / totalText));
-    const primary = saturated[0];
+    // A big saturated block that appears once or twice and is never clicked (a
+    // project card, a hero image backdrop) is content, not the brand color.
+    const viewportArea = innerWidth * innerHeight;
+    const oneOff = (e) => !e.use && e.bg > 0 && e.bgEls <= 2 && e.maxArea >= viewportArea * 0.04;
+    // Primary = the saturated color used most on buttons, links and active states.
+    // Only when nothing interactive is colored: the main button hint, then the most used fill.
+    const byUse = saturated.filter((e) => e.use > 0).sort((a, b) => b.use - a.use || b.total - a.total);
+    const primary = byUse[0] || (brandHint && saturated.find((e) => colorDistance(e.c, brandHint) < 24)) || saturated.find((e) => !oneOff(e)) || null;
 
     // Drop colors that barely appear (a stray default border, a 1px divider).
-    const meaningful = kept.filter((e) => e === pageBg || e.text / totalText > 0.005 || e.bg / totalBg > 0.002 || e.border >= 3);
+    const meaningful = kept.filter((e) => e === pageBg || e === primary || e.use >= 2 || e.text / totalText > 0.005 || e.bg / totalBg > 0.002 || e.border >= 3);
 
     const out = meaningful.slice(0, 18).map((e) => {
       const lum = luminance(e.c);
@@ -429,6 +494,7 @@
       let role;
       if (e === pageBg) role = 'Background';
       else if (e === primary) role = 'Primary';
+      else if (oneOff(e) && sat > 0.35) role = 'Content';
       else if (sat > 0.35 && lum < 0.92 && e.c.a >= 0.5 && !darkText(e)) role = 'Accent';
       else if (bgShare >= textShare && e.bg > 0) role = lum > 0.8 ? 'Surface' : lum < 0.06 ? 'Surface Dark' : 'Surface Muted';
       else if (e.text > 0) role = lum < 0.07 ? 'Text Primary' : lum < 0.35 ? 'Text Secondary' : 'Text Light';
@@ -437,12 +503,13 @@
         hex: e.hex,
         role,
         usage: { text: Math.round(textShare * 100), background: Math.round(bgShare * 100), border: e.border },
+        uses: { buttons: e.uses.button, links: e.uses.link, active: e.uses.active },
         weight: Math.round(e.total),
         tags: [...e.tags].slice(0, 5),
       };
     });
 
-    const order = ['Primary', 'Accent', 'Background', 'Surface', 'Surface Muted', 'Surface Dark', 'Text Primary', 'Text Secondary', 'Text Light', 'Border'];
+    const order = ['Primary', 'Accent', 'Content', 'Background', 'Surface', 'Surface Muted', 'Surface Dark', 'Text Primary', 'Text Secondary', 'Text Light', 'Border'];
     out.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || b.weight - a.weight);
     const counts = {};
     for (const c of out) {
@@ -578,6 +645,73 @@
   // (min-width: 768px), (width >= 48rem), (40rem <= width) …
   const BREAKPOINT = /(?:(?:min|max)-width\s*:\s*|\bwidth\s*(?:<=|>=|<|>)\s*)([\d.]+)(px|em|rem)|([\d.]+)(px|em|rem)\s*(?:<=|>=|<|>)\s*width\b/g;
   const ROOT_SELECTOR = /(^|,)\s*(:root|html|body|:host)(?![\w-])/;
+
+  /* ---------- light / dark theme ---------- */
+
+  // Which theme the page was in when captured, and how the site switches themes,
+  // so the brief can say "captured light; the site also has a dark theme".
+  const DARK_SEL = /\[data-(?:theme|color-scheme|mode|bs-theme)\s*=\s*["']?dark|(^|[\s,(])\.(dark|theme-dark|dark-mode|is-dark)\b/i;
+  const LIGHT_SEL = /\[data-(?:theme|color-scheme|mode|bs-theme)\s*=\s*["']?light|(^|[\s,(])\.(light|theme-light|light-mode|is-light)\b/i;
+  function themeInfo(colors) {
+    const html = document.documentElement;
+    const body = document.body;
+    const attrs = {};
+    for (const [name, n] of [['html', html], ['body', body]]) {
+      for (const a of ['data-theme', 'data-color-scheme', 'data-mode', 'data-bs-theme']) if (n?.hasAttribute(a)) attrs[`${name}[${a}]`] = n.getAttribute(a).slice(0, 30);
+    }
+    const classes = [...html.classList, ...(body?.classList || [])].filter((c) => /^(dark|light)(-mode|-theme)?$|^theme-(dark|light)$|^is-(dark|light)$/i.test(c));
+    const bg = colors.find((c) => c.role === 'Background');
+    const mode = bg && luminance(fromHex(bg.hex.slice(0, 7)) || { r: 255, g: 255, b: 255 }) < 0.2 ? 'dark' : 'light';
+    const vars = { dark: {}, light: {} };
+    const base = {};
+    let followsSystem = false;
+    let switchedBySelector = false;
+    eachRule((rule, sel, cond = '') => {
+      const media = /prefers-color-scheme\s*:\s*(dark|light)/i.exec(cond || '')?.[1]?.toLowerCase();
+      if (media) followsSystem = true;
+      if (!rule.style || !sel) return;
+      const bySel = DARK_SEL.test(sel) ? 'dark' : LIGHT_SEL.test(sel) ? 'light' : null;
+      if (bySel) switchedBySelector = true;
+      const theme = bySel || (media && (ROOT_SELECTOR.test(sel) || /^\s*\*\s*$/.test(sel)) ? media : null);
+      if (!theme && !cond && ROOT_SELECTOR.test(sel)) {
+        for (const prop of rule.style) if (prop.startsWith('--') && !(prop in base)) base[prop] = rule.style.getPropertyValue(prop).trim().slice(0, 80);
+      }
+      if (!theme) return;
+      for (const prop of rule.style) {
+        if (prop.startsWith('--') && Object.keys(vars[theme]).length < 40) vars[theme][prop] = rule.style.getPropertyValue(prop).trim().slice(0, 80);
+      }
+    });
+    const toggle = document.querySelector('[aria-label*="theme" i], [aria-label*="dark mode" i], [aria-label*="light mode" i], [title*="theme" i], [class*="theme-toggle" i], [class*="themetoggle" i], [data-theme-toggle], [id*="theme-toggle" i]');
+    let stored = null;
+    try {
+      for (let i = 0; i < Math.min(localStorage.length, 200); i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k) || '';
+        if (/theme|color-?scheme|dark/i.test(k) && v.length <= 24) (stored ||= {})[k] = v;
+      }
+    } catch {
+      /* storage blocked */
+    }
+    // Often only one theme has its own selector (say [data-theme="light"]) and the
+    // other one is the plain :root values: fill it in for the variables that change.
+    for (const [has, missing] of [['light', 'dark'], ['dark', 'light']]) {
+      for (const k of Object.keys(vars[has])) if (!(k in vars[missing]) && base[k] !== undefined && base[k] !== vars[has][k]) vars[missing][k] = base[k];
+    }
+    const hasDark = followsSystem || switchedBySelector || Object.keys(vars.dark).length > 0;
+    return {
+      mode,
+      prefersDark: matchMedia('(prefers-color-scheme: dark)').matches,
+      colorScheme: getComputedStyle(html).colorScheme || 'normal',
+      attrs,
+      classes,
+      followsSystem,
+      switchedBySelector,
+      otherTheme: hasDark || Object.keys(vars.light).length ? (mode === 'light' ? 'dark' : 'light') : null,
+      toggle: toggle ? { selector: selectorFor(toggle), label: (toggle.getAttribute('aria-label') || toggle.title || toggle.textContent || '').trim().slice(0, 40) } : null,
+      stored,
+      vars,
+    };
+  }
 
   function sheetInfo() {
     const names = new Set();
@@ -735,6 +869,8 @@
   function site() {
     if (siteCache && siteCache.url === location.href && performance.now() - siteCache.at < 15000) return siteCache.system;
     const system = { ...scan(document.body), ...sheetInfo() };
+    system.theme = themeInfo(system.colors);
+    system.scrollScenes = window.__refboardScenes?.find() || null;
     siteCache = { url: location.href, at: performance.now(), system };
     return system;
   }
@@ -754,6 +890,7 @@
           ...legacy(system),
           system,
           cssVars: site().cssVars,
+          scrollScenes: window.__refboardScenes?.relatedTo(el) || null,
           html: htmlSnippet(el),
         },
       };
