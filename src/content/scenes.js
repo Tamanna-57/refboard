@@ -235,6 +235,7 @@
 
   function watchClicks() {
     const reveals = [];
+    const pending = new Set(); // clicks whose result isn't in yet
     const t0 = performance.now();
     const onClick = (e) => {
       if (reveals.length >= 10 || own(e.target)) return;
@@ -246,12 +247,15 @@
       // move (one early look is easily too early on a slow machine).
       const snap = (el) => ({ rect: el.getBoundingClientRect(), opacity: parseFloat(getComputedStyle(el).opacity) });
       const early = new Map(overlays(0).filter((el) => !before.has(el)).map((el) => [el, snap(el)]));
+      const job = { timers: [] };
       for (const ms of [60, 160, 300]) {
-        setTimeout(() => {
+        job.timers.push(setTimeout(() => {
           for (const el of overlays(0.02)) if (!before.has(el) && !early.has(el)) early.set(el, snap(el));
-        }, ms);
+        }, ms));
       }
-      setTimeout(() => {
+      job.finish = () => {
+        pending.delete(job);
+        job.timers.forEach(clearTimeout);
         const now = overlays().filter((el) => !before.has(el));
         const areaOf = (x) => x.getBoundingClientRect().width * x.getBoundingClientRect().height;
         // A sheet usually comes with a full-screen backdrop: the panel is the
@@ -287,12 +291,16 @@
           selector: selectorFor(el),
           size: { width: Math.round(r.width), height: Math.round(r.height) },
         });
-      }, 900);
+      };
+      pending.add(job);
+      job.timers.push(setTimeout(job.finish, 900));
     };
     document.addEventListener('click', onClick, true);
     return {
       stop() {
         document.removeEventListener('click', onClick, true);
+        // Stopped right after a click: look now rather than lose it.
+        for (const job of [...pending]) job.finish();
         return reveals;
       },
     };

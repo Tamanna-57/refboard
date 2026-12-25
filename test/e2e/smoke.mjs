@@ -92,9 +92,12 @@ try {
   });
   const open = await scroll.locator('.slide.is-active .open').boundingBox();
   await scroll.mouse.click(open.x + open.width / 2, open.y + open.height / 2);
-  await scroll.waitForTimeout(1300);
+  // However slow the machine: wait until the sheet is in place, then stop watching.
+  await scroll.waitForFunction(() => Math.abs(document.querySelector('.sheet').getBoundingClientRect().bottom - innerHeight) < 2, null, { timeout: 10000 });
+  await scroll.waitForTimeout(200);
   const reveals = await run(() => window.__clicks.stop());
-  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify(reveals));
+  const sheetState = await scroll.evaluate(() => { const el = document.querySelector('.sheet'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
+  check(reveals[0]?.trigger === 'Open' && reveals[0].kind === 'sheet' && reveals[0].entrance === 'slides up from the bottom', '"Open" raises a sheet that slides up', JSON.stringify({ reveals, sheetState }));
   await scroll.close();
 
   // Saving, as the popup does.
